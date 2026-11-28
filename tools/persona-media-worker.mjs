@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import {reviewCarouselVisual} from './persona-carousel-visual-review.mjs';
-import {indexReferences} from './persona-reference-intelligence.mjs';
+import {indexReferences,referenceProviderOptions} from './persona-reference-intelligence.mjs';
 import {indexReferenceVideos} from './persona-reference-video.mjs';
 import {pickVision} from './persona-yandex-start.mjs';
 import {prepareAboutMe,readAboutMeImage} from './persona-about-me-bridge.mjs';
@@ -554,9 +554,10 @@ export function createPersonaMediaWorker(config=parseWorkerArgs(process.argv.sli
     if(ideationBusy||directorPending||activeExport||musicBusy||hookBusy||producerBusy||quickRender.isBusy()||[...sessions.values()].some(j=>j.state==='running'))fail('Local AI is busy');
     ideationBusy=true;
     try{
-     const model=env.PERSONA_CAROUSEL_VISION_MODEL||await pickVision();
+     const localInference=referenceProviderOptions(env);
+     const model=env.PERSONA_CAROUSEL_VISION_MODEL||(localInference?null:await pickVision());
      if(!model)fail('Local vision model not available');
-     respond(res,200,await indexReferences({cache:env.PERSONA_YANDEX_CACHE_DIR,model,limit:body.limit??1,log:()=>{}}));
+     respond(res,200,await indexReferences({cache:env.PERSONA_YANDEX_CACHE_DIR,model,localInference,limit:body.limit??1,log:()=>{}}));
     }finally{ideationBusy=false}return;
    }
    if(req.method==='POST'&&url.pathname==='/carousel-visual-review'){
@@ -1030,8 +1031,9 @@ export function createPersonaMediaWorker(config=parseWorkerArgs(process.argv.sli
    if(await exists(join(cache,'about-me','photo-review.lock'))){referenceState={...referenceState,status:'WAITING_FOR_PHOTOS'};return}
    const stage=referenceTurn++%2===0?'frames':'video';
    const report=stage==='frames'?await (async()=>{
-    const model=referenceEnv.PERSONA_CAROUSEL_VISION_MODEL||await pickVision();if(!model)fail('Local vision model unavailable');
-    return indexReferences({cache,model,limit:1,log:()=>{}});
+    const localInference=referenceProviderOptions(referenceEnv);
+    const model=referenceEnv.PERSONA_CAROUSEL_VISION_MODEL||(localInference?null:await pickVision());if(!model)fail('Explicit verified local vision model required');
+    return indexReferences({cache,model,localInference,limit:1,log:()=>{}});
    })():await indexReferenceVideos({cache,limit:1,ffmpegDir:config.ffmpegDir,whisperCli:config.whisperCli,whisperModel:config.whisperModel});
    referenceState={status:'IDLE',lastRun:new Date().toISOString(),report:{stage,analyzed:report.analyzed,reused:report.reused,remaining:report.remaining,blocked:report.blocked,errors:report.errors.length},error:null};
   }catch(error){referenceState={...referenceState,status:'ERROR',lastRun:new Date().toISOString(),error:String(error.message).replace(/https?:\/\/\S+/g,'[URL omitted]').slice(0,300)}}

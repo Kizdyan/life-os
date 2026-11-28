@@ -111,7 +111,9 @@ test('actual 901-second input is blocked before rendering; selected originals ar
   for(let count=0;count<100&&(await job.read()).productionSchedule.stages[0].status!=='blocked';count++)await new Promise(done=>setTimeout(done,10));
   const state=await job.read();assert.equal(state.productionSchedule.stages[0].status,'blocked');assert.match(state.productionSchedule.stages[0].error,/900/);
   assert.equal(state.status,'PREPARING');assert.equal(await digest(path),sha256);
- }finally{await close(worker)}
+ // The blocked receipt precedes the queue owner's lock/summary writes. Closing
+ // only HTTP here leaves a live writer racing this fixture's directory cleanup.
+ }finally{await waitIdle(worker);await close(worker)}
 });
 
 test('Quick Render restart leaves scheduled job recovery to ProductionJob and retains legacy failure behavior',async t=>{

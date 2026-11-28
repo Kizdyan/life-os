@@ -21,9 +21,12 @@ This isolated version starts at #228 (`200cc79d`) and preserves reviewed #229–
 | Night/status/runtime focused suite | 13 passed |
 | Actual Worker session + scheduled production regression files | 14 passed after the settlement fixes |
 | Complete media repeat after fixes, concurrency 2 | 444 passed, 0 failed, 5 skipped; 235.6 seconds |
+| Complete media after bounded local transport and reference identity tests | 450 passed, 0 failed, 5 skipped; 107.6 seconds |
 | GitHub checks at `7a6e39a8` | All nine observed workflows completed successfully |
 
 The preceding media failure reports are retained (442 passed, 2 failed, 5 skipped), together with the red/green regressions. CI evidence identifies its exact commit; subsequent changes require their own checks. Synthetic media validates contracts and technical processing, never artistic quality.
+
+The local-provider repeat also exposed `ENOTEMPTY` in the 901-second rejection fixture: the persisted blocked receipt was visible before its background queue had finished its final writes. The fixture now waits for the actual queue owner to become idle before shutting down and deleting its own temporary directory. It still requires the 900-second admission block, unchanged source hash and PREPARING state. The failed 447/1/5 run is retained; focused 18/18 and the full 450/0/5 repeat passed after the correction.
 
 ## Installed local model: measured, not promoted
 
@@ -31,15 +34,59 @@ Qwen3.6 `27b-q4_K_M` is installed once in a separate model store. Actual allocat
 
 The roughly 11–12 minute cold start coincides with the runtime's `compat patch disabled mmap for transformed text tensors` and reading 17.42 GB from an external USB disk (one measured sample: 29.83 MB/s). This is evidence for a substantial I/O/compatibility cost, not proof that all delay is disk alone. Pagefile is system-managed on a different drive; no pagefile/power settings were changed. Cache/file reads must not be misreported as pagefile thrashing.
 
-The isolated server uses verified 65536 default context, one loaded model, one request at a time, local-only mode and a 30-minute idle retention window. Actual short cold/warm probes took 596.5 / 5.828 seconds, respectively; the OpenAI-compatible endpoint replied in 4.609 seconds and `/api/ps` confirmed 65536. This is not a general 100× inference-speed claim: avoiding weight reload accounts for the difference. Intellectual and Hermes execution tests are in progress. Existing compact models and the original Ollama endpoint are preserved. Hermes was installed from official pinned stable source; optional messaging plugins, cloud fallback and lazy installs are disabled for the limited memory-only trial. Its configured context was aligned to measured 65536, rather than the 262144 model-card maximum. Installation is not proof of agent qualification.
+The isolated server uses verified 65536 default context, one loaded model, one request at a time, local-only mode and a 30-minute idle retention window. Actual short cold/warm probes took 596.5 / 5.828 seconds, respectively; the OpenAI-compatible endpoint replied in 4.609 seconds and `/api/ps` confirmed 65536. This is not a general 100× inference-speed claim: avoiding weight reload accounts for the difference. Existing compact models and the original Ollama endpoint are preserved. Hermes was installed from official pinned stable tag v0.23.5 (`a428f5344f777ccafe389c79d5b09384abef1437`); optional messaging plugins, cloud fallback and lazy installs are disabled for the limited memory-only trial. Its configured context was aligned to measured 65536, rather than the 262144 model-card maximum. Installation is not proof of agent qualification.
 
 Official runtime references: [Ollama retention and KV-cache FAQ](https://docs.ollama.com/faq), [actual runtime allocation](https://docs.ollama.com/api/ps), [Hermes local setup](https://hermes-agent.nousresearch.com/docs/guides/local-ollama-setup). Flash Attention remains backend-selected and KV precision remains f16; no unverified quantization or mmap override was enabled. Windows' system-managed pagefile was observed growing its reserved capacity on a separate SSD while actual use stayed around 919 MB and a warm sample reported zero page reads; no pagefile settings were changed.
+
+### Measured intelligence and agent boundaries
+
+The exact installed digest was tested against the existing Qwen3 4B, with actual output artifacts retained privately. Heavy requests allocated 65536 context; compact requests used 4096. Latencies therefore do not isolate model size. Heavy decoding measured roughly 1.6–1.9 tokens/s versus about 19–22 for the compact model; queued request duration includes other local trials.
+
+| Actual task | Qwen 27B | Existing compact model | Interpretation |
+| --- | --- | --- | --- |
+| Unique four-item permutation, same non-thinking prompt | Correct D,A,C,B | Incorrect numeric answer | Bounded reasoning advantage |
+| Publication/payment/source-approval prohibitions | All three retained | Incorrectly allowed publication and inferred source approval | Compact output unsafe for this policy task |
+| Code patch, independent 13-case Node fixture | Initial 9/13, then 13/13 after one test-feedback correction | Initial 7/13, then 10/13 with identical feedback | Narrow repair evidence; no generated patch was applied to production |
+| Supplied-source carousel | Valid five-slide JSON; editorial drift remains | Output budget exhausted, invalid JSON | Neither is artistically approved or independently source-verified |
+| Reel from two actual takes | Added unsupported budget/lighting/pose details | Requires review | No autonomous screenplay acceptance |
+| Real reference frames | Read both visible captions and distinguished watermark | 2B vision repeated until invalid JSON | Frame analysis only; no audio, motion or exact-font inference |
+| Allowlisted policy-read tool | Valid tool call and guarded publication decision | Narrow compact tool test also passed | Not arbitrary-code or full MCP agent qualification |
+
+The 27B thinking-mode logic run exhausted its 1200-token output budget before a final answer. This failure is retained rather than hidden by the later non-thinking success. Same-family sizes are not independent critics. No overall artistic score is inferred.
+
+Hermes actually wrote a unique test marker through its memory tool. A fresh process recalled it without the marker in the new question; persisted-memory SHA stayed unchanged. The initial write process's subsequent acknowledgement timed out behind queued inference, so the recovery deliberately did not repeat the write. A further fresh-process read with the bounded-cache profile also returned the marker. All these trials restricted networking to loopback and tools to memory, with cloud credentials excluded. Terminal, repository edits, general MCP work and multi-tool autonomy remain unqualified. Hermes's private G-drive profile is selected explicitly for these trials; no global home-variable change is claimed.
+
+The existing AI Capacity router was imported from its actual local checkout, not recreated. A digest-bound policy-only profile selected this model for the measured task while publication still required approval, sensitive data remained blocked, and same-family independent review remained blocked. `productionExecutorIntegrated=false`: this is a routing-contract test, not automatic capability promotion throughout Persona.
+
+### Long-session memory correction
+
+The first retained-model session accumulated 12 prompt-cache states, about 4463 MiB, with an 8192 MiB default limit. Available RAM eventually fell below the trial's 4 GiB guard. The next historical-image request was refused **before** submission and only the task-owned heavy model was unloaded. There was no observed OOM or forced application closure.
+
+The installed native server documents `LLAMA_ARG_CTX_CHECKPOINTS` and `LLAMA_ARG_CACHE_RAM` in its `--help` ([upstream server options](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)). The isolated launcher now bounds these to four checkpoints and 512 MiB; native logs confirmed both settings, with the same weights, f16 KV precision and 65536 context. The launcher refuses restart while a model is loaded **or still loading**, including the cold-load interval when `/api/ps` can be empty. The longer regression is recorded separately; these limits are not proof of overnight stability.
+
+The tested reproducible launcher is `tools/start-persona-local-ollama.ps1 -Root '<existing private model directory>'` (PowerShell 7). It starts only the already-installed executable and existing model store, with no downloads, pruning or persistent environment changes. It validates process/listener ownership and the selected store before reuse; `-Restart` refuses any live inference runner. Actual reuse and active-runner refusal preserved the same server PID. The default 11434 service is untouched. It does not preload the model: cold loading still needs measured headroom and can take many minutes.
+
+### Actual Persona reference-provider integration
+
+The existing Worker route `/reference-intelligence/index`, background reference queue and existing CLI now accept an **opt-in loopback-only** inference profile. Defaults retain the old 11434 endpoint and old cache identity. Explicit profile configuration requires an explicit model; it never silently chooses a compact model on the new server.
+
+```text
+PERSONA_REFERENCE_OLLAMA_ENDPOINT=http://127.0.0.1:11435
+PERSONA_REFERENCE_OLLAMA_CONTEXT=65536
+PERSONA_REFERENCE_OLLAMA_TIMEOUT_MS=1800000
+PERSONA_REFERENCE_OLLAMA_KEEP_ALIVE=30m
+PERSONA_CAROUSEL_VISION_MODEL=qwen3.6:27b-q4_K_M
+```
+
+These are process-local Worker settings, not permission to load a large model blindly. Check RAM and actual model status first. URLs with credentials, non-loopback hosts, redirects, cloud model labels and unbounded settings are rejected before inference. Cache rows and failed-attempt checkpoints include the endpoint/context identity, so switching a backend under the same model label cannot silently reuse old evidence. Damaged checkpoint identity is rejected without overwriting it. Frame observations remain unconfirmed; importing a reference never creates an author approval. No new editor, renderer or task store was introduced.
+
+An actual first Worker pilot exposed `UND_ERR_HEADERS_TIMEOUT`: increasing the abort deadline alone did not override Node fetch's five-minute headers limit. The explicit slow local profile now uses native HTTP with one total abort deadline, a 2 MiB response cap and no redirect following. Legacy transport stays unchanged. Regressions cover actual sockets, abort, malformed JSON, oversized response and 302 refusal. The failed pilot and its checkpoint are preserved separately from the bounded-transport repeat; no ambiguous previous inference is reported as a successful new reference analysis.
 
 ## Remaining boundaries
 
 - No autonomous publisher or public-visibility confirmation has been proven. Keep #231's separate provider receipt / visibility states and no-blind-retry policy.
 - Local analytics polling lacks separately established app authorization; connector handoff is explicit and scoped.
-- Local model quality, actual Hermes tools/memory/restart and AI Capacity registration require their own measured acceptance. Do not promote Qwen solely because a large context allocates.
+- Broad local creative quality, unrestricted Hermes tools and production AI Capacity registration remain unqualified. The bounded measured tasks above do not promote a general-purpose autonomous producer. Allocating 64K is not a full 64K retrieval/reasoning test.
 - Night reference/research/content/analytics adapters are not implemented by task labels. Unsupported goals explicitly block and independent engineering continues. No automatic queue refill, unattended full-content production or overnight stability is claimed.
 - Hardware temperatures are unavailable through the inspected interface. No thermal PASS is inferred.
 
