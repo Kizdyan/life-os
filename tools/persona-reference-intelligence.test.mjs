@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:http';
-import {indexReferences,retrieveReferenceFrames,validateFrameFeatures,describeReferenceFrame,referenceProviderOptions} from './persona-reference-intelligence.mjs';
+import {indexReferences,retrieveReferenceFrames,validateFrameFeatures,describeReferenceFrame,referenceProviderOptions,referenceMemoryGuard} from './persona-reference-intelligence.mjs';
 import {FOLDERS} from './persona-yandex-library.mjs';
 const feature={dimension:'typography',status:'observed',observation:'Классическая типографика',application:'Крупный заголовок'};
 const opinion={features:[feature],tags:['типографика','заголовок']};
@@ -97,7 +97,7 @@ test('damaged provider identity in failure checkpoints is retained and rejected 
 
 test('long local inference uses a bounded HTTP transport rather than the fetch five-minute headers limit',async()=>{
  let requestBody;
- const server=createServer((req,res)=>{const chunks=[];req.on('data',b=>chunks.push(b));req.on('end',()=>{requestBody=JSON.parse(Buffer.concat(chunks));res.end(JSON.stringify({message:{content:JSON.stringify(opinion)}}))})});
+ const server=createServer((req,res)=>{if(req.method==='GET'){res.end(JSON.stringify(req.url==='/api/ps'?{models:[]}:{models:[{name:'vision',size:1024}]}));return}const chunks=[];req.on('data',b=>chunks.push(b));req.on('end',()=>{requestBody=JSON.parse(Buffer.concat(chunks));res.end(JSON.stringify({message:{content:JSON.stringify(opinion)}}))})});
  await new Promise(done=>server.listen(0,'127.0.0.1',done));
  const original=globalThis.fetch;globalThis.fetch=async()=>{throw Error('default fetch headers limit must not govern the explicit slow local provider')};
  try{
@@ -109,6 +109,7 @@ test('long local inference uses a bounded HTTP transport rather than the fetch f
 test('native local transport enforces total deadline, response limit and no redirects',async()=>{
  let redirects=0;
  const server=createServer((req,res)=>{
+  if(req.method==='GET'){res.end(JSON.stringify(req.url==='/api/ps'?{models:[]}:{models:['redirect','oversized','invalid-json','timeout'].map(name=>({name,size:1024}))}));return}
   if(req.url==='/redirected'){redirects++;res.end('{}');return}
   const chunks=[];req.on('data',b=>chunks.push(b));req.on('end',()=>{
    const {model}=JSON.parse(Buffer.concat(chunks));
@@ -127,4 +128,28 @@ test('native local transport enforces total deadline, response limit and no redi
   await assert.rejects(call('invalid-json'),SyntaxError);
   await assert.rejects(call('timeout'),{name:'AbortError'});
  }finally{server.closeAllConnections();await new Promise(done=>server.close(done))}
+});
+
+test('local model guard requires cold headroom and exact warm context without evicting another model',()=>{
+ const GiB=1024**3,model='qwen3.6:27b-q4_K_M',installed={models:[{name:model,size:17_420_420_832}]};
+ const check=extra=>referenceMemoryGuard({installed,runtime:{models:[]},model,contextLength:65536,availableRamBytes:22*GiB,...extra});
+ assert.equal(check().warm,false);
+ assert.throws(()=>check({availableRamBytes:8*GiB}),/cold model/);
+ assert.throws(()=>check({installed:{models:[]}}),/not installed/);
+ assert.throws(()=>check({runtime:{models:[{name:'another-model',context_length:65536}]}}),/Different/);
+ assert.throws(()=>check({runtime:{models:[{name:model,context_length:4096}]}}),/context/);
+ assert.throws(()=>check({availableRamBytes:NaN}),/memory/);
+ const runtime={models:[{name:model,context_length:65536}]};
+ assert.equal(check({runtime,availableRamBytes:5*GiB}).warm,true);
+ assert.throws(()=>check({runtime,availableRamBytes:3*GiB}),/warm model/);
+});
+
+test('resource refusal does not consume reference inference attempts or change the checkpoint',async()=>{
+ const {cache,dir}=await fixture();
+ try{
+  let calls=0;
+  await assert.rejects(indexReferences({cache,model:'vision',describe:async()=>{calls++;throw Object.assign(Error('Insufficient RAM'),{code:'LOCAL_REFERENCE_RESOURCE_BLOCKED'})},log:()=>{}}),/Insufficient RAM/);
+  assert.equal(calls,1);await assert.rejects(readFile(join(dir,'reference-evidence-v1.json')),{code:'ENOENT'});
+  assert.equal((await indexReferences({cache,model:'vision',limit:1,describe:async()=>opinion,log:()=>{}})).analyzed,1);
+ }finally{await rm(cache,{recursive:true,force:true})}
 });
