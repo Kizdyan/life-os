@@ -6,6 +6,9 @@ import {join} from 'node:path';
 import {executeLocalTest,validateExecution} from './persona-local-executor.mjs';
 const task=(id,file,status='READY')=>({id,status,dependsOn:[],priority:'P0',kind:'engineering',title:id,acceptance:'Node test PASS',execution:{type:'node-test',file}});
 test('executor refuses arbitrary shell and unapproved scripts',()=>{
+ assert.equal(validateExecution({kind:'production',execution:{type:'reference-index'}}),'reference-index');
+ assert.throws(()=>validateExecution({kind:'review',execution:{type:'reference-index'}}),/allowlisted/,'same model analysis is not independent review');
+ assert.throws(()=>validateExecution({kind:'production',execution:{type:'reference-index',cache:'arbitrary'}}),/allowlisted/);
  assert.throws(()=>validateExecution(task('X','../../etc/passwd')),/allowlisted/);
  assert.throws(()=>validateExecution({...task('X','tools/persona-evidence.test.mjs'),execution:{type:'shell',file:'tools/persona-evidence.test.mjs'}}),/allowlisted/);
 });

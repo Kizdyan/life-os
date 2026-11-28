@@ -1,6 +1,8 @@
 # Existing local batch — guarded night adapter
 
-This reuses `persona-task-dispatcher`, `persona-task-journal`, `persona-local-executor` and the existing ProductionJob mutex. No second task store or render engine. Current execution remains restricted to the original allowlisted Node tests; **model-generated commands are never executed**. The five-goal example explicitly blocks unimplemented capabilities and proceeds with independent engineering work.
+This reuses `persona-task-dispatcher`, `persona-task-journal`, `persona-local-executor` and the existing ProductionJob mutex. No second task store or render engine. Execution permits the original allowlisted Node tests and explicit production tasks with `execution: {"type":"reference-index"}`. Model-generated commands are never executed. Reference tasks use the existing local index, at most one newly analyzed frame per task, and preserve unconfirmed status. Cache/model/loopback profile come only from the operator's environment, never arbitrary board paths. Missing configuration refuses execution; there is no cloud fallback. The five-goal example still blocks other unimplemented capabilities.
+
+Reference inference has a bounded deadline of up to 30 minutes (cold load plus inference); safe stop waits for the current operation and starts no next task. Each frame checkpoint survives interruption. Ambiguous RUNNING tasks still become BLOCKED on restart rather than being silently repeated. Technical DONE is not artistic approval or proof the entire bank is analyzed. An actual cached real-frame task completed, persisted its evidence, and restarted with zero duplicate executions; a subsequent STOP also executed zero tasks.
 
 ## Commands (PowerShell)
 

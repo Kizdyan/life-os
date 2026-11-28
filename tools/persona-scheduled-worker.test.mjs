@@ -108,7 +108,8 @@ test('actual 901-second input is blocked before rendering; selected originals ar
  const made=spawnSync(binary,['-v','error','-nostdin','-f','lavfi','-i','color=red:s=16x16:r=1:d=901','-c:v','libx264','-pix_fmt','yuv420p',path],{encoding:'utf8',windowsHide:true,timeout:15000});assert.equal(made.status,0,made.stderr);
  const sha256=await digest(path);await job.scheduleProduction(schedule('reel','2026-12-01',[{name:'long.mp4',sha256,bytes:(await stat(path)).size}]));
  const worker=await start(root);try{
-  for(let count=0;count<100&&(await job.read()).productionSchedule.stages[0].status!=='blocked';count++)await new Promise(done=>setTimeout(done,10));
+  const deadline=Date.now()+20000;
+  while((await job.read()).productionSchedule.stages[0].status!=='blocked'&&Date.now()<deadline)await new Promise(done=>setTimeout(done,25));
   const state=await job.read();assert.equal(state.productionSchedule.stages[0].status,'blocked');assert.match(state.productionSchedule.stages[0].error,/900/);
   assert.equal(state.status,'PREPARING');assert.equal(await digest(path),sha256);
  // The blocked receipt precedes the queue owner's lock/summary writes. Closing

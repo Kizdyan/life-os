@@ -62,7 +62,7 @@ export async function runNightBatch({input,output,maxTasks=50,maxDurationMs=12*3
    const attempts=(board.history??[]).filter(h=>h.taskId===task.id&&h.to==='RUNNING').length;
    if(attempts>=2){await updateBoard({input:boardPath,id:task.id,to:'BLOCKED',expectedRevision:revision,note:'Two-attempt ceiling reached; explicit inspection required'});continue}
    if(task.status==='QUEUED')revision=(await updateBoard({input:boardPath,id:task.id,to:'READY',expectedRevision:revision})).revision;
-   const result=await executeLocalTest({input:boardPath,id:task.id,output:join(out,runId+'-'+task.id),expectedRevision:revision,timeoutMs:Math.min(120000,Math.max(1000,maxDurationMs-(Date.now()-start)))});
+   const result=await executeLocalTest({input:boardPath,id:task.id,output:join(out,runId+'-'+task.id),expectedRevision:revision,timeoutMs:Math.min(task.execution?.type==='reference-index'?1800000:120000,Math.max(1000,maxDurationMs-(Date.now()-start)))});
    state.executed++;state.results.push({id:task.id,status:result.status});await snapshot();
   }
   if(state.status==='RUNNING')state.status='FINISHED';state.elapsedMs=Date.now()-start;await snapshot();
