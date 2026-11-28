@@ -1,3 +1,4 @@
+import {personaRandomUUID} from './personaBrowserIntegrity';
 import {reviseEditorialPost,validBrandTrialStyle,type EditorialPost} from './personaEditorialModel';
 import {personaWorkerUrl} from './personaWorkerUrl';
 import {brandTrialArt,isLocalBrandTrialSlide} from './personaJawsBrandTrial';
@@ -20,7 +21,7 @@ export function prepareCreativeFeedback(post:EditorialPost,slideId:string,raw:st
    if(text.length<=260&&text!==slide.text)revised=reviseEditorialPost(post,{slides:post.slides.map(s=>s.id===slideId?{...s,text}:s)},now);
   }
  }
- const record:CreativeFeedback={id:globalThis.crypto.randomUUID(),postId:post.id,slideId,revision:post.revision,createdAt:now,comment,decision:'change-request',status:revised?'revision-prepared':'pending',...(scope==='brand'?{scope}: {})};
+ const record:CreativeFeedback={id:personaRandomUUID(),postId:post.id,slideId,revision:post.revision,createdAt:now,comment,decision:'change-request',status:revised?'revision-prepared':'pending',...(scope==='brand'?{scope}: {})};
  return {record,revised};
 }
 export function validateCreativeFeedback(data:unknown):CreativeFeedback[]{

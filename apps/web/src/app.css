@@ -90,3 +90,6 @@ article button:focus-visible{outline:2px solid #171717;outline-offset:2px}
 }
 
 .taskReset{display:flex!important;flex-direction:row;gap:9px;align-items:center;font-weight:600}.taskReset input{width:18px!important;min-height:18px;height:18px}
+.lifeosContentHub,.lifeosContentHub section{min-width:0;grid-template-columns:minmax(0,1fr)}
+.lifeosContentHub .captureCard{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.lifeosContentHub select,.lifeosContentHub textarea,.lifeosContentHub input{max-width:100%;min-width:0}

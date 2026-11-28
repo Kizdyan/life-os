@@ -38,6 +38,13 @@ export function importPublicationAnalytics(storage:Pick<Storage,'getItem'|'setIt
  const result=mergePublicationAnalytics(loadPublicationAnalytics(storage),Array.isArray(incoming)?validatePublicationAnalytics(incoming):decodePublicationObservation(incoming));
  storage.setItem(PUBLICATION_ANALYTICS_KEY,JSON.stringify(result));return result;
 }
+/** Read-only Worker handoff; validate the whole batch before a single write. */
+export function synchronizePublicationObservations(storage:Pick<Storage,'getItem'|'setItem'>,packets:unknown){
+ if(!Array.isArray(packets)||packets.length>180)throw Error('Некорректный пакет синхронизации');
+ let next=loadPublicationAnalytics(storage);
+ for(const packet of packets)next=mergePublicationAnalytics(next,decodePublicationObservation(packet));
+ storage.setItem(PUBLICATION_ANALYTICS_KEY,JSON.stringify(next));return next;
+}
 /** Read-only connector handoff into the existing observation store. This is NOT
  * local Metricool authentication, a publication receipt or public visibility proof. */
 export function decodePublicationObservation(incoming:unknown):MetricSnapshot[]{

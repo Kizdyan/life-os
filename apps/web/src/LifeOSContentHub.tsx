@@ -1,9 +1,11 @@
+import {personaRandomUUID} from './personaBrowserIntegrity';
 import React,{useEffect,useState} from 'react';
 import {loadPersonaProjects} from './personaProjectStore';
 import {loadEditorialStore} from './personaEditorialModel';
 import PersonaWeeklyContentCalendar from './PersonaWeeklyContentCalendar.tsx';
 import PersonaEditorialCalendar from './PersonaEditorialCalendar';
-import {loadPublicationAnalytics,importPublicationAnalytics,bindPublication,publicationLearning,type MetricSnapshot} from './personaPublicationAnalytics';
+import {loadPublicationAnalytics,importPublicationAnalytics,bindPublication,publicationLearning,synchronizePublicationObservations,type MetricSnapshot} from './personaPublicationAnalytics';
+import {personaWorkerUrl} from './personaWorkerUrl';
 import {readReviewArchive,type ReviewArchiveEvidence} from './personaReviewArchive';
 import {triggerEditorialDownload} from './personaEditorialMedia';
 import {editorialReserve,moscowCalendarDate} from './personaEditorialReserve';
@@ -16,7 +18,20 @@ export default function LifeOSContentHub(){
  });
  const [notice,setNotice]=useState(''),[raw,setRaw]=useState(''),[records,setRecords]=useState<MetricSnapshot[]>(initialAnalytics.rows);
  const [binding,setBinding]=useState<Record<string,string>>({});
- const projects=loadPersonaProjects(localStorage,()=>crypto.randomUUID()).projects,posts=loadEditorialStore(localStorage).posts;
+ useEffect(()=>{
+  let active=true,busy=false;const abort=new AbortController();
+  const sync=async()=>{if(busy)return;busy=true;try{
+   const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(10000)]);
+   const health=await fetch(personaWorkerUrl+'/health',{signal}).then(r=>{if(!r.ok)throw Error('Worker недоступен');return r.json()});
+   if(typeof health.token!=='string')throw Error('Нет локальной авторизации');
+   const response=await fetch(personaWorkerUrl+'/publication-observations',{headers:{'X-Persona-Worker-Token':health.token},signal});
+   if(!response.ok)throw Error('Синхронизация статистики недоступна');const data=await response.json();
+   if(data.version!==1)throw Error('Неподдерживаемая версия статистики');
+   if(active){if(Array.isArray(data.packets)&&data.packets.length===0){setNotice('В Worker пока нет наблюдений; источник сбора не подтверждён.');return}setRecords(synchronizePublicationObservations(localStorage,data.packets));setNotice('История синхронизирована с Worker. Публичная видимость отдельно не подтверждена.')}
+  }catch(e){if(active)setNotice((e as Error).message+'; существующая история сохранена.')}finally{busy=false}};
+  void sync();const timer=setInterval(()=>void sync(),5*60*1000);return()=>{active=false;abort.abort();clearInterval(timer)};
+ },[]);
+ const projects=loadPersonaProjects(localStorage,()=>personaRandomUUID()).projects,posts=loadEditorialStore(localStorage).posts;
  const [archiveState,setArchiveState]=useState<{key:string;records:Map<string,ReviewArchiveEvidence>;error:string}>({key:'',records:new Map(),error:''});
  const [archiveRefresh,setArchiveRefresh]=useState(0);
  const startDate=moscowCalendarDate(new Date());
@@ -50,7 +65,7 @@ export default function LifeOSContentHub(){
   try{setRecords(importPublicationAnalytics(localStorage,JSON.parse(raw)));setRaw('');setNotice('Наблюдения сохранены. Прежние данные не заменены.')}
   catch(e){setNotice(e instanceof Error?e.message:String(e))}
  }
- return <section aria-label="Управление контентом Life OS" data-testid="lifeos-content-hub">
+ return <section className="lifeosContentHub" aria-label="Управление контентом Life OS" data-testid="lifeos-content-hub">
   <h2>Контент · Life OS</h2>
   <p>Здесь расписание, идеи Stories и аналитика. Persona отвечает за производство. Планы и метрики не являются разрешением на публикацию.</p>
   <PersonaWeeklyContentCalendar videos={projects} editorialPosts={posts} onStartVideo={id=>{location.hash='#persona/from-calendar/video/'+id}} onStartCarousel={openEditorial} onStartPhoto={openEditorial} onImportReels={()=>{location.hash=PERSONA_ARCHITECT_IMPORT_HASH}}/>
@@ -69,7 +84,7 @@ export default function LifeOSContentHub(){
   <section aria-label="Аналитика публикаций">
    <h3>Результаты публикаций · Metricool</h3>
    {initialAnalytics.error&&<p role="alert">{initialAnalytics.error}</p>}
-   <p>История наблюдений. Прямое обновление из Metricool пока не подключено к приложению; можно импортировать снимки или пакет ответа подключённого сервиса с площадкой, временем и порядком полей. Недоступные метрики остаются неизвестными. Импорт не подтверждает публичную видимость публикации.</p>
+   <p>История автоматически синхронизируется с локальным Worker. Сборщик подключённого сервиса должен передавать туда наблюдения; пустой архив не означает успешный сбор. Недоступные метрики остаются неизвестными. Статистика не подтверждает публичную видимость публикации.</p>
    {publicationLearning(records).map(item=><div key={item.latest.url} className="captureCard">
     <a href={item.latest.url} target="_blank" rel="noreferrer">{choices.find(c=>c.id===item.contentId)?.title??(item.latest.platform==='tiktok'?'Публикация TikTok':'Публикация Instagram')}</a>
     <p>Наблюдение: {new Date(item.latest.observedAt).toLocaleString('ru-RU')} · {item.history.length} снимков статистики</p>

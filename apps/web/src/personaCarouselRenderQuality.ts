@@ -1,3 +1,4 @@
+import {personaSha256} from './personaBrowserIntegrity';
 /** Technical image QA, not an aesthetic judgement or author approval. */
 export function measureEditorialPixels(data:Uint8ClampedArray){
  if(data.length<4||data.length%4)throw Error('Нет декодированных пикселей');
@@ -22,7 +23,7 @@ export async function inspectEditorialRenderedSlides(images:Blob[]){
  for(const [index,blob] of images.entries()){
   if(blob.type!=='image/png'||blob.size<1000||blob.size>25*1024*1024)throw Error('Некорректный PNG '+(index+1));
   const bytes=await blob.arrayBuffer();
-  const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');
+  const sha256=await personaSha256(bytes);
   const bitmap=await createImageBitmap(blob);
   try{
    if(bitmap.width!==1080||bitmap.height!==1350)throw Error('Неверный размер слайда '+(index+1));

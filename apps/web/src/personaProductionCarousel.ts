@@ -1,3 +1,4 @@
+import {personaSha256} from './personaBrowserIntegrity';
 import content from '../../../config/carousel-fridge-hum.json';
 import images from '../public/carousel-backgrounds/fridge-hum-v1/provenance.json';
 import {importResearchCarousel} from './personaResearchCarousel';
@@ -32,11 +33,11 @@ export async function prepareFridgeHumCarousel(post=createFridgeHumCarousel()):P
   const bg=post.slides[i].background!,response=await fetch('/carousel-backgrounds/fridge-hum-v1/'+asset.file);
   if(!response.ok)throw Error('Не найдена иллюстрация '+(i+1));
   const blob=await response.blob();
-  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))).map(v=>v.toString(16).padStart(2,'0')).join('');
+  const digest=await personaSha256(await blob.arrayBuffer());
   if(digest!==asset.sha256)throw Error('SHA-256 иллюстрации '+(i+1)+' не совпадает');
   const existing=await readEditorialImageByRef(bg.generatedRef!);
   if(existing){
-   const stored=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await existing.blob.arrayBuffer()))).map(v=>v.toString(16).padStart(2,'0')).join('');
+   const stored=await personaSha256(await existing.blob.arrayBuffer());
    if(stored!==digest)throw Error('Сохранённая иллюстрация изменена; оригинал не перезаписан');
   }else await saveEditorialImage(post.id,bg.generatedRef!.split('/')[1],new File([blob],asset.file,{type:'image/jpeg'}));
  }

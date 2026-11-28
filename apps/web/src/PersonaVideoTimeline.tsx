@@ -1,3 +1,4 @@
+import {personaRandomUUID} from './personaBrowserIntegrity';
 import React, { useEffect, useRef, useState } from 'react';
 import { constrainPersonaTimelineCaption, constrainPersonaTimelineClip, createPersonaTimelineSettings, matchesPersonaTimelineSource, validatePersonaTimelineSettings, type PersonaTimelineCaption, type PersonaTimelineClip, type PersonaTimelineMusic, type PersonaTimelineSettings } from './personaTimelineSettings';
 import { readVideoDuration, timelineClipDuration } from './personaVideoMetadata';
@@ -18,7 +19,7 @@ async function fingerprintFile(file:File):Promise<string|undefined>{
  const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
  return 'sha256:'+Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
 }
-function newClipId(){return typeof crypto.randomUUID==='function'?crypto.randomUUID():'clip-'+Date.now()+'-'+Math.random().toString(36).slice(2)}
+function newClipId(){return typeof crypto.randomUUID==='function'?personaRandomUUID():'clip-'+Date.now()+'-'+Math.random().toString(36).slice(2)}
 
 export default function PersonaVideoTimeline({projectId,initialTimeline,onTimelineChange}:{projectId:string;initialTimeline?:unknown;onTimelineChange?:(timeline:PersonaTimelineSettings)=>void}) {
  const storageKey='persona:timeline:draft:v1:'+projectId;

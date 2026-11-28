@@ -1,3 +1,5 @@
+import {personaRandomUUID} from './personaBrowserIntegrity';
+import {personaSha256} from './personaBrowserIntegrity';
 import {independentEditorialGate} from './personaCarouselIndependentReview';
 import {CAROUSEL_BASELINE_ID,CAROUSEL_QUIET_HORROR_ID,editorialArchiveProvenancePass,editorialSourcesPass,validatePost,editorialContentHash,type EditorialPost,type EditorialSlide} from './personaEditorialModel';
 import '@fontsource/playfair-display/400.css';
@@ -519,7 +521,7 @@ export async function buildEditorialReviewExport(post:EditorialPost,{sourceEvide
 }
 /** Evidence labels describe actual inputs; bundled photographs are never called live generation. */
 export async function editorialImageProvenance(post:EditorialPost){
- const sha=async(blob:Blob)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))).map(v=>v.toString(16).padStart(2,'0')).join('');
+ const sha=async(blob:Blob)=>await personaSha256(await blob.arrayBuffer());
  return Promise.all(post.slides.map(async(s,index)=>{
   const treatment=post.compositionPreset?{compositionPreset:post.compositionPreset,renderTreatment:cinematicTreatment(post,index),
    ...(post.compositionPreset==='semantic-editorial-v1'?{compositionDecision:semanticEditorialComposition(post,index)}:{})}:{};
@@ -653,8 +655,8 @@ export async function requestEditorialBackground(post:EditorialPost,index:number
   if(result.source!=='openai'||result.status!=='READY')return blocked(result.warning||'BLOCKED: генерация не выполнена. Доступен собственный архив.');
   if(typeof result.pngBase64!=='string'||result.pngBase64.length>20*1024*1024)throw Error('Invalid generated image');
   const bytes=Uint8Array.from(atob(result.pngBase64),c=>c.charCodeAt(0));
-  const id='bg-'+crypto.randomUUID();
-  const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');
+  const id='bg-'+personaRandomUUID();
+  const sha256=await personaSha256(bytes);
   const background:CinematicBackground={...libraryBackground(index),generatedRef:key(post.id,id),sha256,
    provenance:{provider:'openai',model:result.model,prompt:result.prompt,createdAt:result.createdAt}};
   if(!validCinematicBackground(background))throw Error('Invalid image provenance');
@@ -671,7 +673,7 @@ async function readCinematicBackground(background:CinematicBackground):Promise<B
  if(background.generatedRef){
   const stored=await readEditorialImageByRef(background.generatedRef);
   if(!stored)throw Error('Созданный фон не найден в локальном архиве');
-  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await stored.blob.arrayBuffer()))).map(v=>v.toString(16).padStart(2,'0')).join('');
+  const hash=await personaSha256(await stored.blob.arrayBuffer());
   if(hash!==background.sha256)throw Error('Созданный фон изменился; экспорт остановлен');
   return stored.blob;
  }

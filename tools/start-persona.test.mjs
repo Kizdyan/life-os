@@ -28,6 +28,11 @@ test('combined launcher serves bundled editorial font bytes with font MIME',asyn
   }
  }finally{await server.close()}
 });
+test('combined launcher preserves PNG image bytes used by editorial previews',async()=>{
+ const temporary=await mkdtemp(join(tmpdir(),'persona-png-'));let server;
+ try{const bytes=Buffer.from('89504e470d0a1a0a','hex');await writeFile(join(temporary,'frame.png'),bytes);server=await serve(createPersonaFrontendHandler(new Map(),temporary));const response=await server.get('/frame.png');assert.equal(response.status,200);assert.equal(response.headers['content-type'],'image/png');assert.deepEqual(response.bytes,bytes)}
+ finally{if(server)await server.close();await rm(temporary,{recursive:true,force:true})}
+});
 
 test('combined launcher serves exact nested v1 JPG and provenance JSON bytes with correct MIME and HEAD',async()=>{
  const server=await serve(createPersonaFrontendHandler(new Map([['/index.html',Buffer.from('home')]])));

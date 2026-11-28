@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import {storeObservationPacket,readObservationPackets} from './persona-publication-inbox.mjs';
+import {readEditorialHandoffs} from './persona-editorial-handoff.mjs';
 import {reviewCarouselVisual} from './persona-carousel-visual-review.mjs';
 import {indexReferences,referenceProviderOptions} from './persona-reference-intelligence.mjs';
 import {indexReferenceVideos} from './persona-reference-video.mjs';
@@ -210,6 +212,10 @@ function runProcess(s,config){
 export function createPersonaMediaWorker(config=parseWorkerArgs(process.argv.slice(2))){
  const sessions=new Map();
  const token=randomUUID();
+ const phoneAddress=config.phoneAddress;
+ const privateV4=ip=>{const m=/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(ip??'');return Boolean(m&&m.slice(1).every(n=>Number(n)<=255)&&(m[1]==='10'||m[1]==='192'&&m[2]==='168'||m[1]==='172'&&Number(m[2])>=16&&Number(m[2])<=31))};
+ if(phoneAddress&&(!privateV4(phoneAddress)||!config.frontend))throw Error('Phone access requires a private IPv4 address and combined frontend');
+ const phoneCode=randomUUID(),phoneSession=randomUUID();
  const quickRender=createPersonaQuickRenderService(config);
  // Opt-in scheduling extends this Worker; job.json remains the only durable authority.
  const queueConfig=config.productionQueue;
@@ -476,11 +482,20 @@ export function createPersonaMediaWorker(config=parseWorkerArgs(process.argv.sli
  const directorDecisions=new Map();let directorPending=null,ideationBusy=false,activeExport=false,externalBusy=false;const externalCalls=[];const activeEditorialRuns=new Set();
  const briefHash=brief=>createHash('sha256').update(JSON.stringify(brief)).digest('hex');
  const server=createServer(async(req,res)=>{
-  const expected=new Set(['127.0.0.1:'+server.address().port,'localhost:'+server.address().port]);if(!expected.has(req.headers.host||'')){respond(res,403,{error:'host_not_allowed'});return}
+  const expected=new Set(['127.0.0.1:'+server.address().port,'localhost:'+server.address().port,...(phoneAddress?[phoneAddress+':'+server.address().port]:[])]);if(!expected.has(req.headers.host||'')){respond(res,403,{error:'host_not_allowed'});return}
+  const peer=(req.socket.remoteAddress??'').replace(/^::ffff:/,''),loopback=['127.0.0.1','::1'].includes(peer);
+  if(phoneAddress&&!loopback&&!privateV4(peer)){respond(res,403,{error:'private_network_only'});return}
   const origin=req.headers.origin;
   const allowedOrigin=config.frontend?origin==='http://'+req.headers.host:permittedOrigin(origin,config.musicOriginPort);
   if(origin&&!allowedOrigin){respond(res,403,{error:'origin_not_allowed'});return}
   const url=new URL(req.url||'/','http://127.0.0.1');
+  const phoneRequest=phoneAddress&&(!loopback||req.headers.host===phoneAddress+':'+server.address().port);
+  if(phoneAddress&&url.pathname==='/persona-pair'){
+   if(req.method!=='GET'||url.searchParams.get('code')!==phoneCode){respond(res,403,{error:'pairing_required'});return}
+   res.writeHead(303,{'Set-Cookie':'persona_phone='+phoneSession+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200','Location':'/#persona','Referrer-Policy':'no-referrer','Cache-Control':'no-store'});res.end();return;
+  }
+  const paired=(req.headers.cookie??'').split(';').some(c=>c.trim()==='persona_phone='+phoneSession);
+  if(phoneRequest&&((url.pathname.startsWith('/persona-worker/'))||url.pathname==='/health')&&!paired){respond(res,401,{error:'phone_pairing_required'});return}
   if(config.frontend){
    const prefix='/persona-worker';
    if(!url.pathname.startsWith(prefix+'/')){config.frontend(req,res,url);return}
@@ -502,6 +517,17 @@ export function createPersonaMediaWorker(config=parseWorkerArgs(process.argv.sli
     const env=config.apiEnv??process.env;
     respond(res,200,{...await inspectPersonaRuntime({cache:env.PERSONA_YANDEX_CACHE_DIR,backgroundEnabled:referenceAuto}),background:referenceState.status,
      components:await health(config)});return;
+   }
+   if(req.method==='POST'&&url.pathname==='/integrity/sha256'){
+    let bytes=0;const hash=createHash('sha256');for await(const part of req){bytes+=part.length;if(bytes>256*1024*1024)fail('integrity input too large');hash.update(part)}
+    respond(res,200,{sha256:hash.digest('hex'),bytes});return;
+   }
+   if(url.pathname==='/publication-observations'){
+    if(req.method==='GET'){respond(res,200,{version:1,packets:await readObservationPackets(config.outputRoot)});return}
+    if(req.method==='POST'){respond(res,200,await storeObservationPacket(config.outputRoot,await json(req,2*1024*1024)));return}
+   }
+   if(req.method==='GET'&&url.pathname==='/editorial-production'){
+    respond(res,200,await readEditorialHandoffs((config.apiEnv??process.env).PERSONA_EDITORIAL_HANDOFF_DIR));return;
    }
    if(url.pathname.startsWith('/production-queue')){
     if(!queueRoot)fail('Production queue is disabled; existing manual tools remain available');
@@ -1040,9 +1066,9 @@ export function createPersonaMediaWorker(config=parseWorkerArgs(process.argv.sli
   finally{queueBusy=false;ideationBusy=false}
  }
  server.once('close',()=>{queueStopped=true;if(queueTimer)clearInterval(queueTimer);if(referenceTimer)clearInterval(referenceTimer)});
- return {server,token,config,start:()=>new Promise((resolveStart,reject)=>{
+ return {server,token,config,phonePairUrl:()=>phoneAddress?'http://'+phoneAddress+':'+server.address().port+'/persona-pair?code='+phoneCode:null,start:()=>new Promise((resolveStart,reject)=>{
   server.once('error',reject);
-  server.listen(config.port,host,()=>{server.off('error',reject);
+  server.listen(config.port,phoneAddress?'0.0.0.0':host,()=>{server.off('error',reject);
    if(queueRoot){queueTimer=setInterval(()=>tickProductionQueue().catch(()=>{}),queueConfig.intervalMs??60000).unref();
     tickProductionQueue().catch(()=>{});}
    if(referenceAuto)referenceTimer=setInterval(()=>{void tickReferenceQueue()},60000).unref();

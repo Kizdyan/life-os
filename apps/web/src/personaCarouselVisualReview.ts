@@ -1,3 +1,4 @@
+import {personaSha256} from './personaBrowserIntegrity';
 import {personaWorkerUrl} from './personaWorkerUrl';
 import type {EditorialPost} from './personaEditorialModel';
 const dimensions=['readability','hierarchy','composition','brandCoherence','imageRelevance'] as const;
@@ -29,7 +30,7 @@ export async function reviewRenderedBlob(post:EditorialPost,i:number,png:Blob,si
  const slide=post.slides[i];
  if(png.type!=='image/png'||png.size<1000||png.size>8*1024*1024)throw Error('PNG вне допустимого размера: слайд '+(i+1));
  const bytes=new Uint8Array(await png.arrayBuffer());
- const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(b=>b.toString(16).padStart(2,'0')).join('');
+ const sha256=await personaSha256(bytes);
  signal.throwIfAborted();
  const response=await fetch(personaWorkerUrl+'/carousel-visual-review',{method:'POST',headers:{'Content-Type':'application/json','X-Persona-Worker-Token':h.token},
   body:JSON.stringify({topic:post.topic,text:slide.text,index:i+1,total:post.slides.length,png:base64(bytes),sha256}),

@@ -187,7 +187,8 @@ export function validBrandTrialStyle(v:unknown):v is BrandTrialStyle{
 export type EditorialSlide={brandTrialStyle?:BrandTrialStyle;id:string;text:string;visual:SlideVisual;photoDirection:string;photoRef?:string;background?:CinematicBackground}&Partial<EditorialHierarchy>;
 /** Imported research is evidence supplied by a person, not automatic fact verification. */
 export type EditorialResearch={
- provider:'manual'|'perplexity';
+ provider:'manual'|'perplexity'|'local-worker';
+ production?:{id:string;sha256:string};
  /** Optional provider receipt; presence does not establish claim accuracy. */
  discovery?:{mode:'topic'|'discover';model:string;receivedAt:string};
  independentReview?:StoredCarouselReview;
@@ -572,7 +573,8 @@ export function validatePost(post:EditorialPost):void{
   throw Error('Invalid editorial project');
  if(post.research){
   const r=post.research,ids=new Set(post.slides.map(s=>s.id));
-  if(!['manual','perplexity'].includes(r.provider)||
+  if(!['manual','perplexity','local-worker'].includes(r.provider)||
+    (r.provider==='local-worker'&&(!r.production||!/^[-a-zA-Z0-9]{1,80}$/.test(r.production.id)||!/^[a-f0-9]{64}$/.test(r.production.sha256)))||
     (r.discovery!==undefined&&(r.provider!=='perplexity'||!['topic','discover'].includes(r.discovery.mode)||
      typeof r.discovery.model!=='string'||!r.discovery.model.trim()||r.discovery.model.length>120||
      typeof r.discovery.receivedAt!=='string'||!Number.isFinite(Date.parse(r.discovery.receivedAt))))||

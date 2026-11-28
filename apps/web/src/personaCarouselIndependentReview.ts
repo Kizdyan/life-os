@@ -1,3 +1,4 @@
+import {personaSha256} from './personaBrowserIntegrity';
 import type {EditorialPost} from './personaEditorialModel';
 import {independentCritic} from '../../../packages/core/src/persona-critic-independence.mjs';
 export type CarouselReviewInput={title:string;caption:string;researchModel:string;slides:{text:string;urls:string[];interpretation:boolean}[]};
@@ -40,7 +41,7 @@ export async function validateCarouselReviewReceipt(input:CarouselReviewInput,re
  const audit={input,report};
  if(!validStoredCarouselReview(audit))throw Error('Некорректный отчёт независимой проверки');
  const bytes=new TextEncoder().encode(JSON.stringify(input));
- const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');
+ const sha=await personaSha256(bytes);
  if(sha!==audit.report.fingerprint)throw Error('Отчёт относится к другому тексту');
  return audit;
 }
