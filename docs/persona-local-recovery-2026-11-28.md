@@ -20,9 +20,10 @@ This isolated version starts at #228 (`200cc79d`) and preserves reviewed #229–
 | Mobile observation import/reload/dedupe/corruption | 5 passed |
 | Night/status/runtime focused suite | 13 passed |
 | Actual Worker session + scheduled production regression files | 14 passed after the settlement fixes |
-| Earlier complete media run | 442 passed, 2 failed, 5 skipped; both causes investigated, full repeat pending |
+| Complete media repeat after fixes, concurrency 2 | 444 passed, 0 failed, 5 skipped; 235.6 seconds |
+| GitHub checks at `7a6e39a8` | All nine observed workflows completed successfully |
 
-The media failure reports are retained. Do not label the whole current head green until its full repeat/CI completes. Synthetic media validates contracts and technical processing, never artistic quality.
+The preceding media failure reports are retained (442 passed, 2 failed, 5 skipped), together with the red/green regressions. CI evidence identifies its exact commit; subsequent changes require their own checks. Synthetic media validates contracts and technical processing, never artistic quality.
 
 ## Installed local model: measured, not promoted
 
@@ -30,7 +31,9 @@ Qwen3.6 `27b-q4_K_M` is installed once in a separate model store. Actual allocat
 
 The roughly 11–12 minute cold start coincides with the runtime's `compat patch disabled mmap for transformed text tensors` and reading 17.42 GB from an external USB disk (one measured sample: 29.83 MB/s). This is evidence for a substantial I/O/compatibility cost, not proof that all delay is disk alone. Pagefile is system-managed on a different drive; no pagefile/power settings were changed. Cache/file reads must not be misreported as pagefile thrashing.
 
-The isolated server uses verified 65536 default context, one loaded model, one request at a time, local-only mode and a 30-minute idle retention window. Actual warm-retention and intellectual tests are in progress. Existing compact models and the original Ollama endpoint are preserved. Hermes was installed from official pinned stable source; optional messaging plugins, cloud fallback and lazy installs are disabled for the limited memory-only trial. Installation is not proof of agent qualification.
+The isolated server uses verified 65536 default context, one loaded model, one request at a time, local-only mode and a 30-minute idle retention window. Actual short cold/warm probes took 596.5 / 5.828 seconds, respectively; the OpenAI-compatible endpoint replied in 4.609 seconds and `/api/ps` confirmed 65536. This is not a general 100× inference-speed claim: avoiding weight reload accounts for the difference. Intellectual and Hermes execution tests are in progress. Existing compact models and the original Ollama endpoint are preserved. Hermes was installed from official pinned stable source; optional messaging plugins, cloud fallback and lazy installs are disabled for the limited memory-only trial. Its configured context was aligned to measured 65536, rather than the 262144 model-card maximum. Installation is not proof of agent qualification.
+
+Official runtime references: [Ollama retention and KV-cache FAQ](https://docs.ollama.com/faq), [actual runtime allocation](https://docs.ollama.com/api/ps), [Hermes local setup](https://hermes-agent.nousresearch.com/docs/guides/local-ollama-setup). Flash Attention remains backend-selected and KV precision remains f16; no unverified quantization or mmap override was enabled. Windows' system-managed pagefile was observed growing its reserved capacity on a separate SSD while actual use stayed around 919 MB and a warm sample reported zero page reads; no pagefile settings were changed.
 
 ## Remaining boundaries
 
