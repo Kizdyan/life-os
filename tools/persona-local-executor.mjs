@@ -10,7 +10,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {validateTaskBoard} from './persona-task-dispatcher.mjs';
 import {updateBoard} from './persona-task-journal.mjs';
-import {indexReferences,referenceProviderOptions} from './persona-reference-intelligence.mjs';
+import {indexReferences,referenceProviderOptions,generateLocalDraft} from './persona-reference-intelligence.mjs';
 
 const root=resolve(import.meta.dirname,'..');
 const allowlist=new Set([
@@ -24,6 +24,7 @@ const allowlist=new Set([
  'tools/persona-production-brief.test.mjs'
 ]);
 export function validateExecution(task){
+ if(task?.kind==='production'&&task.execution?.type==='local-draft'&&['persona-audit','topics','carousel','tiktok','life-os-audit'].includes(task.execution.target)&&Object.keys(task.execution).every(k=>['type','target'].includes(k)))return 'local-draft';
  if(task?.kind==='production'&&task.execution?.type==='reference-index'&&Object.keys(task.execution).length===1)return 'reference-index';
  if(!task||task.kind!=='engineering'||task.execution?.type!=='node-test'||!allowlist.has(task.execution.file))
   throw Error('Task execution not explicitly allowlisted');
@@ -40,7 +41,7 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
  if(!task||task.status!=='READY')throw Error('Task must be READY');
  if(task.dependsOn.some(dep=>board.tasks.find(x=>x.id===dep)?.status!=='DONE'))throw Error('Dependencies incomplete');
  const script=validateExecution(task);
- const reference=script==='reference-index';
+ const reference=script==='reference-index',draft=script==='local-draft';
  const absolute=resolve(root,script);
  if(isAbsolute(script)||relative(root,absolute).startsWith('..'))throw Error('Invalid script path');
  // Reserve output before any execution, never overwrite previous evidence.
@@ -50,28 +51,35 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
  try{
   const running=await updateBoard({input:file,id,to:'RUNNING',expectedRevision});
   let result;
-  if(reference){
+  if(reference||draft){
    const localInference=referenceProviderOptions();
    const cache=process.env.PERSONA_YANDEX_CACHE_DIR,model=process.env.PERSONA_CAROUSEL_VISION_MODEL;
    if(!cache||!model||!localInference)throw Error('Explicit local reference cache/model/profile required; no cloud fallback');
-   const report=await indexReferences({cache,model,limit:1,localInference:{...localInference,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs)},log:()=>{}});
-   const ok=report.errors.length===0&&report.blocked===0&&(report.analyzed+report.reused)>0;
-   result={status:ok?0:1,stdout:JSON.stringify(report),stderr:''};
+   let report,ok,artifacts=[];
+   if(draft){
+    const contextRoot=process.env.PERSONA_NIGHT_CONTEXT_DIR;if(!contextRoot)throw Error('Explicit private night context directory required');
+    const context=await readFile(join(resolve(contextRoot),task.execution.target+'.json'),'utf8');if(Buffer.byteLength(context)>24000)throw Error('Night input too large');
+    report=await generateLocalDraft(context,model,{...localInference,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs)});
+    const text=JSON.stringify({status:'UNCONFIRMED_LOCAL_DRAFT',target:task.execution.target,value:report,approved:false,published:false},null,2);
+    await writeFile(join(dir,'draft.json'),text,{flag:'wx'});artifacts=[{path:'draft.json',sha256:createHash('sha256').update(text).digest('hex')}];ok=true;
+   }else{report=await indexReferences({cache,model,limit:1,localInference:{...localInference,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs)},log:()=>{}});ok=report.errors.length===0&&report.blocked===0&&(report.analyzed+report.reused)>0;}
+   result={status:ok?0:1,stdout:JSON.stringify(report),stderr:'',artifacts};
   }else result=spawnSync(process.execPath,['--test',absolute],{
    cwd:root,encoding:'utf8',timeout:timeoutMs,maxBuffer:4*1024*1024,
    env:{...process.env,CI:'true'}
   });
   const success=!result.error&&result.status===0;
-  execution={schemaVersion:1,kind:reference?'LOCAL_REFERENCE_INDEX':'LOCAL_NODE_TEST',taskId:id,script,startedAt,
+  execution={schemaVersion:1,kind:draft?'LOCAL_UNCONFIRMED_DRAFT':reference?'LOCAL_REFERENCE_INDEX':'LOCAL_NODE_TEST',taskId:id,script,startedAt,
    finishedAt:new Date().toISOString(),status:success?'PASS':'FAIL',
    exitCode:result.status,error:result.error?.message??null,
    stdout:(result.stdout??'').slice(-100000),stderr:(result.stderr??'').slice(-100000),
-   command:reference?['existing indexReferences','limit=1']:['node','--test',script],shellUsed:false,qualityApproved:false};
+   command:draft?['existing local provider','structured draft only']:reference?['existing indexReferences','limit=1']:['node','--test',script],shellUsed:false,qualityApproved:false};
+  if(draft)execution.artifacts=result.artifacts;
   const proof=join(dir,'execution.json');
   await writeFile(proof,JSON.stringify(execution,null,2)+'\n',{flag:'wx'});
   const next=await updateBoard({input:file,id,to:success?'DONE':'FAILED',
-   expectedRevision:running.revision,evidence:success?(reference?'Bounded local reference index saved evidence':'Allowlisted local test exited successfully'):undefined,
-   note:success?(reference?'Reference observation checkpoint saved; not author approval':'Local test completed'):'Local operation failed; inspect execution.json',
+   expectedRevision:running.revision,evidence:success?(draft?'Unconfirmed local draft saved; not implementation or author approval':reference?'Bounded local reference index saved evidence':'Allowlisted local test exited successfully'):undefined,
+   note:success?(draft?'Read draft.json and verify every claim independently':reference?'Reference observation checkpoint saved; not author approval':'Local test completed'):'Local operation failed; inspect execution.json',
    evidenceFile:success?proof:undefined});
   return {...execution,revision:next.revision,reportSha256:createHash('sha256').update(JSON.stringify(execution)).digest('hex')};
  }catch(error){

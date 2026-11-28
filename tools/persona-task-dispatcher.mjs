@@ -10,7 +10,7 @@ export function validateTaskBoard(board){
  for(const t of board.tasks){
   if(!t||typeof t.id!=='string'||!/^[\w-]{1,80}$/.test(t.id)||ids.has(t.id))throw Error('Duplicate/invalid task ID');
   ids.add(t.id);
-  if(t.execution!==undefined&&(!t.execution||!['node-test','reference-index'].includes(t.execution.type)||(t.execution.type==='node-test'&&(typeof t.execution.file!=='string'||t.execution.file.length>200))||(t.execution.type==='reference-index'&&Object.keys(t.execution).some(k=>k!=='type'))))throw Error('Invalid task execution '+t.id);
+  if(t.execution!==undefined&&(!t.execution||!['node-test','reference-index','local-draft'].includes(t.execution.type)||(t.execution.type==='node-test'&&(typeof t.execution.file!=='string'||t.execution.file.length>200))||(t.execution.type==='reference-index'&&Object.keys(t.execution).some(k=>k!=='type'))||(t.execution.type==='local-draft'&&(!['persona-audit','topics','carousel','tiktok','life-os-audit'].includes(t.execution.target)||Object.keys(t.execution).some(k=>!['type','target'].includes(k))))))throw Error('Invalid task execution '+t.id);
   if(!validStatuses.has(t.status)||!['P0','P1','P2','P3'].includes(t.priority)||!Object.hasOwn(agents,t.kind)||typeof t.title!=='string'||!t.title.trim()||typeof t.acceptance!=='string'||!t.acceptance.trim()||!Array.isArray(t.dependsOn)||t.dependsOn.some(d=>typeof d!=='string')||new Set(t.dependsOn).size!==t.dependsOn.length||(t.estimatedMinutes!==undefined&&(!Number.isInteger(t.estimatedMinutes)||t.estimatedMinutes<1||t.estimatedMinutes>10080)))throw Error('Invalid task '+t.id);
  }
  const map=new Map(board.tasks.map(t=>[t.id,t])),visiting=new Set(),done=new Set();

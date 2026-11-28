@@ -4,10 +4,17 @@ import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:http';
-import {indexReferences,retrieveReferenceFrames,validateFrameFeatures,describeReferenceFrame,referenceProviderOptions,referenceMemoryGuard} from './persona-reference-intelligence.mjs';
+import {indexReferences,retrieveReferenceFrames,validateFrameFeatures,describeReferenceFrame,referenceProviderOptions,referenceMemoryGuard,generateLocalDraft} from './persona-reference-intelligence.mjs';
 import {FOLDERS} from './persona-yandex-library.mjs';
 const feature={dimension:'typography',status:'observed',observation:'Классическая типографика',application:'Крупный заголовок'};
 const opinion={features:[feature],tags:['типографика','заголовок']};
+test('local structured drafts refuse truncated responses and retain no author approval',async()=>{
+ let truncated=false;
+ const server=createServer((req,res)=>{if(req.method==='GET'){res.end(JSON.stringify(req.url==='/api/ps'?{models:[]}:{models:[{name:'test-local',size:1024}]}));return}req.resume();req.on('end',()=>res.end(JSON.stringify({done_reason:truncated?'length':'stop',message:{content:JSON.stringify({summary:'Наблюдение',findings:[],nextActions:[],draft:{approved:false}})}})))});
+ await new Promise(done=>server.listen(0,'127.0.0.1',done));
+ try{const options={endpoint:'http://127.0.0.1:'+server.address().port,timeoutMs:1000};assert.equal((await generateLocalDraft('Provided public data','test-local',options)).draft.approved,false);truncated=true;await assert.rejects(generateLocalDraft('Provided data','test-local',options),/budget exhausted/);await assert.rejects(generateLocalDraft('x','bad:cloud',options));}
+ finally{server.closeAllConnections();await new Promise(done=>server.close(done))}
+});
 async function fixture(){
  const cache=await mkdtemp(join(tmpdir(),'persona-ref-')),dir=join(cache,'catalogs',FOLDERS[1]),thumbs=join(dir,'thumbnails');
  await mkdir(thumbs,{recursive:true});const assets=[];

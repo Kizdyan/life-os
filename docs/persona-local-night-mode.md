@@ -4,6 +4,8 @@ This reuses `persona-task-dispatcher`, `persona-task-journal`, `persona-local-ex
 
 Reference inference has a bounded deadline of up to 30 minutes (cold load plus inference); safe stop waits for the current operation and starts no next task. Each frame checkpoint survives interruption. Ambiguous RUNNING tasks still become BLOCKED on restart rather than being silently repeated. Technical DONE is not artistic approval or proof the entire bank is analyzed. An actual cached real-frame task completed, persisted its evidence, and restarted with zero duplicate executions; a subsequent STOP also executed zero tasks.
 
+`execution: {"type":"local-draft","target":"persona-audit"}` also permits bounded, unconfirmed structured reports for exactly `persona-audit`, `topics`, `carousel`, `tiktok`, or `life-os-audit`. The operator supplies UTF-8 JSON context files with these fixed names through `PERSONA_NIGHT_CONTEXT_DIR`, maximum 24,000 bytes. No arbitrary board paths, shell commands, paid fallback or model-proposed commands execute. Reports go to `draft.json` with an artifact SHA in the execution receipt. DONE means a report was saved, never that code changed, facts were independently verified, PNG were rendered or content was approved. Truncated/invalid model output fails instead of becoming a successful draft. Carousel image/render gaps must remain explicit blockers.
+
 ## Commands (PowerShell)
 
 Copy `config/persona-night-board.example.json` to a private state folder before the first run. Keep that same board on restart. Example:
