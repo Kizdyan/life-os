@@ -134,6 +134,17 @@ export function localDraftProblems(value,target,context={}){
   if(!assets.has(s.assetId))problems.push('ASSET_NOT_SELECTED');
  }
  if(new Set(p.slides.map(s=>s.assetId)).size!==5)problems.push('DUPLICATE_IMAGES');
+ if(context.input?.autonomous===true){
+  const normalize=s=>String(s).normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim(),work=normalize(context.input.selectedTopic?.workTitle);
+  if(!work||!normalize(texts[0]).includes(work))problems.push('WORK_CONTEXT_MISSING');
+  if(!Array.isArray(p.grounding)||p.grounding.length!==5||new Set(p.grounding?.map(g=>g.index)).size!==5)problems.push('FIVE_SOURCE_ANCHORS_REQUIRED');
+  const quoted=new Map();
+  for(const g of p.grounding??[]){const source=(context.sources??[]).find(s=>s.url===g.sourceUrl),quote=normalize(g.quote),words=quote.split(' ').length;
+   if(!source||!quote||words>5||!normalize(source.content).includes(quote)||!Number.isInteger(g.index)||g.index<1||g.index>5)problems.push('UNSUPPORTED_SOURCE_ANCHOR');
+   quoted.set(g.sourceUrl,(quoted.get(g.sourceUrl)??0)+words);
+  }
+  if([...quoted.values()].some(n=>n>25))problems.push('SOURCE_QUOTATION_LIMIT');
+ }
  return [...new Set(problems)];
 }
 export function isolateLocalDraftContext(prompt,target){
@@ -147,12 +158,16 @@ export function localCarouselSchema(context){
  // Transport ceilings are wider than editorial limits. The content validator, not
  // token masking at character 120, requests a shorter complete sentence.
  const draft={type:'object',additionalProperties:false,properties:{title:text(240),angle:text(700),caption:text(1200),musicProposal:text(1000),slides:{type:'array',minItems:5,maxItems:5,items:{type:'object',additionalProperties:false,properties:{headline:text(200),body:{type:'string',maxLength:400},sourceUrls:{type:'array',minItems:1,maxItems:4,items:urls.length?{type:'string',enum:urls}:{type:'string'}},assetId:assets.length?{type:'string',enum:assets}:{type:'string'},interpretation:{type:'boolean'}},required:['headline','body','sourceUrls','assetId','interpretation']}}},required:['title','angle','caption','musicProposal','slides']};
+ if(context.input?.autonomous===true){draft.properties.grounding={type:'array',minItems:5,maxItems:5,items:{type:'object',additionalProperties:false,properties:{index:{type:'integer',minimum:1,maximum:5},sourceUrl:{type:'string',enum:urls},quote:text(100)},required:['index','sourceUrl','quote']}};draft.required.push('grounding')}
  return {type:'object',additionalProperties:false,properties:{summary:text(200),findings:{type:'array',maxItems:3,items:text(250)},nextActions:{type:'array',maxItems:3,items:text(250)},draft},required:['summary','findings','nextActions','draft']};
 }
 export async function generateLocalDraft(prompt,model,options){
  if(!bounded(prompt,24000)||!bounded(model,120)||/cloud/i.test(model))throw Error('Invalid bounded local draft');
  const provider=localOptions(options);if(!provider)throw Error('Explicit local profile required');
  const target=options.target,carousel=target==='carousel';prompt=isolateLocalDraftContext(prompt,target);
+ const defaultBudget=({carousel:3600,'persona-audit':3000,topics:2400,tiktok:2200,'life-os-audit':2600})[target]??1400,budget=options.maxOutputTokens??defaultBudget;
+ if(!Number.isInteger(budget)||budget<128||budget>defaultBudget)throw Error('Invalid local output budget');
+ if(options.responseSchema!==undefined&&(target!=='topics'||options.responseSchema?.type!=='object'||JSON.stringify(options.responseSchema).length>12000))throw Error('Invalid topic selection schema');
  const totalBudgetMs=options.totalBudgetMs??provider.timeoutMs;
  if(!Number.isInteger(totalBudgetMs)||totalBudgetMs<1000||totalBudgetMs>3600000)throw Error('Invalid total local draft deadline');
  const context=carousel?JSON.parse(prompt):{},deadline=Date.now()+totalBudgetMs;
@@ -174,8 +189,7 @@ export async function generateLocalDraft(prompt,model,options){
   const copyInstruction=carousel?' Пиши body как ОДНО законченное предложение до 90 знаков с точкой. Запас до 120 не надо заполнять. Не обрывай слова и не сокращай строку посреди мысли; лучше перепиши её короче. Заголовок до 80 знаков.':'';
   // Retain this task's exact source prefix for the existing prompt cache.
   const user=round?prompt+'\n\n'+JSON.stringify({revisionTask:'Проверь собственный черновик по источникам, драматургии, конкретности вывода, музыке, длине текста и связи изображений. Это самопроверка, не независимая критика. Исправь недостатки и верни ПОЛНЫЙ JSON той же схемы.',ownDraft:previous,validationProblems:problems,...(revisionNotes?{editorialFeedback:revisionNotes}:{})}):prompt;
-  const budget=({carousel:3600,'persona-audit':3000,topics:2400,tiktok:2200,'life-os-audit':2600})[target]??1400;
-  const response=await boundedLocalRequest(provider.endpoint+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(Math.max(1,Math.min(provider.timeoutMs,deadline-Date.now()))),body:JSON.stringify({model,stream:false,think:false,format:carousel?localCarouselSchema(context):'json',keep_alive:provider.keepAlive??'30m',options:{num_ctx:provider.contextLength,temperature:0.2,num_predict:budget},messages:[{role:'system',content:system+copyInstruction},{role:'user',content:user}]})});
+  const response=await boundedLocalRequest(provider.endpoint+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(Math.max(1,Math.min(provider.timeoutMs,deadline-Date.now()))),body:JSON.stringify({model,stream:false,think:false,format:carousel?localCarouselSchema(context):options.responseSchema??'json',keep_alive:provider.keepAlive??'30m',options:{num_ctx:provider.contextLength,temperature:0.2,num_predict:budget},messages:[{role:'system',content:system+copyInstruction},{role:'user',content:user}]})});
   if(!response.ok)throw Error('Local draft HTTP '+response.status);
   const raw=await response.json();await options.onRawResponse?.({round:round+1,model,response:raw,approved:false,published:false});
   previous=raw.message?.content??'';

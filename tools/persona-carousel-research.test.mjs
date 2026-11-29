@@ -3,9 +3,22 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {generatePersonaCarouselResearch} from './persona-carousel-research.mjs';
+import {generatePersonaCarouselResearch,discoverLocalEditorialSources,generateAutonomousLocalCarousel} from './persona-carousel-research.mjs';
 import {createPersonaMediaWorker} from './persona-media-worker.mjs';
 const u1='https://www.filmexample.org/interview';
+test('autonomous local route lets the model choose after actual discovery/history and never calls a paid provider',async()=>{
+ const source={url:'https://theasc.com/articles/new-film',title:'Test Film interview',content:'Test Film evidence '.repeat(200),sha256:'a'.repeat(64)},seen=[],evidence=[];
+ const topic={title:'Новая история',angle:'Профессиональная история',workTitle:'Тестовый фильм',originalWorkTitle:'Test Film',sourceUrls:[source.url]};
+ const result=await generateAutonomousLocalCarousel({publicationDate:'2026-11-30',env:{PERSONA_CAROUSEL_VISION_MODEL:'test-local',PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:11435'},historyLoader:async()=>({entries:[{text:'Предыдущий пост'}],reserved:[],previousUrls:[],sourceSha256:'b'.repeat(64)}),discover:async()=>({sources:[source]}),onEvidence:async(n,v)=>evidence.push(n),generate:async(prompt,model,options)=>{const context=JSON.parse(prompt);seen.push(context);return options.target==='topics'?{draft:{topics:[topic]}}:{draft:{title:'Выбрано самой моделью'},readiness:{content:'AUTHOR_REVIEW_REQUIRED'}}}});
+ assert.equal(seen.length,2);assert.equal(seen[0].input.history[0].text,'Предыдущий пост');assert.equal(seen[1].input.selectedTopic.title,topic.title);assert.equal(seen[1].sources[0].content,source.content);assert.ok(seen[1].visualAssets.some(a=>a.id==='library-piano-key'));assert.equal(result.autonomy.paidCalls,0);assert.equal(result.draft.publicationDate,'2026-11-30');assert.ok(evidence.includes('discovered-sources'));
+});
+test('free discovery reads actual allowed articles, records hashes and excludes previous source URLs',async()=>{
+ const calls=[],fetchImpl=async url=>{calls.push(url);return new Response(url.endsWith('/articles')?'<a href="/articles/previous">Previous</a><a href = "/articles/new-film">New film</a>':'<title>Film interview</title><article><p>'+('Interview evidence from the actual page. '.repeat(30))+'</p></article>',{status:200})};
+ const result=await discoverLocalEditorialSources({feeds:['https://theasc.com/articles'],previousUrls:['https://theasc.com/articles/previous'],fetchImpl});
+ assert.equal(result.sources.length,1);assert.equal(result.sources[0].url,'https://theasc.com/articles/new-film');assert.match(result.sources[0].sha256,/^[a-f0-9]{64}$/);assert.ok(result.sources[0].content.includes('Interview evidence'));
+ assert.ok(calls.every(u=>u.startsWith('https://theasc.com/')));
+ let forbidden=0;await assert.rejects(discoverLocalEditorialSources({feeds:['http://127.0.0.1/private'],fetchImpl:async()=>{forbidden++}}),/source/i);assert.equal(forbidden,0);
+});
 const u2='https://www.filmexample.org/history';
 const packet={
  title:'Зачем музыка предупреждает зрителя',

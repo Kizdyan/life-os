@@ -61,3 +61,14 @@ test('native night status accepts ISO dates under permitted installed Windows Po
  }
  if(!checked)t.skip('Installed shells deny unsigned files; actual authorized-host check is recorded separately, Node CLI remains available');
 });
+
+test('infrastructure failure records a failed night checkpoint instead of stale RUNNING',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'night-failure-')),input=join(dir,'board.json'),output=join(dir,'night');
+ const {mkdir}=await import('node:fs/promises');await mkdir(output);
+ await writeFile(input,JSON.stringify({schemaVersion:1,revision:0,tasks:[task('A')]}));
+ await writeFile(join(output,'STOP'),'{"kind":"invalid"}');
+ await assert.rejects(batch.runNightBatch({input,output,resourceProbe:async()=>good}),/Invalid stop marker/);
+ const saved=JSON.parse(await readFile(join(output,'night-state.json'),'utf8'));
+ assert.equal(saved.status,'FAILED');assert.match(saved.error,/Invalid stop marker/);assert.equal(saved.publicationApproved,false);
+ assert.equal(JSON.parse(await readFile(input,'utf8')).revision,0);
+});

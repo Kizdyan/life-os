@@ -5,12 +5,13 @@
  */
 import {spawnSync} from 'node:child_process';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
-import {resolve,join,relative,isAbsolute} from 'node:path';
+import {resolve,join,relative,isAbsolute,basename} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {validateTaskBoard} from './persona-task-dispatcher.mjs';
 import {updateBoard} from './persona-task-journal.mjs';
 import {indexReferences,referenceProviderOptions,generateLocalDraft} from './persona-reference-intelligence.mjs';
+import {generateAutonomousLocalCarousel} from './persona-carousel-research.mjs';
 
 const root=resolve(import.meta.dirname,'..');
 const allowlist=new Set([
@@ -48,7 +49,7 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
  // Reserve output before any execution, never overwrite previous evidence.
  await mkdir(dir);
  const startedAt=new Date().toISOString();
- let execution;
+ let execution,autonomous=false;
  try{
   const running=await updateBoard({input:file,id,to:'RUNNING',expectedRevision});
   let result;
@@ -60,9 +61,12 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
    if(draft){
     const contextRoot=process.env.PERSONA_NIGHT_CONTEXT_DIR;if(!contextRoot)throw Error('Explicit private night context directory required');
     const context=await readFile(join(resolve(contextRoot),task.execution.target+'.json'),'utf8');if(Buffer.byteLength(context)>24000)throw Error('Night input too large');
-    report=await generateLocalDraft(context,model,{...localInference,target:task.execution.target,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs),totalBudgetMs:timeoutMs,resumeCheckpoint,revisionNotes,
+    autonomous=task.execution.target==='carousel'&&JSON.parse(context).workflow==='autonomous-production';
+    if(autonomous&&(!process.env.PERSONA_PUBLICATION_PREVIEW_URL||!process.env.PERSONA_PLAYWRIGHT_MODULE||!process.env.CHROME_PATH))throw Error('Existing Persona Canvas export runtime must be configured before autonomous production');
+    const callbacks={
      onRawResponse:async response=>{await writeFile(join(dir,'response-'+response.round+'.json'),JSON.stringify(response,null,2),{flag:'wx'})},
-     onCheckpoint:async checkpoint=>{await writeFile(join(dir,'generation-'+checkpoint.round+'.json'),JSON.stringify(checkpoint,null,2),{flag:'wx'})}});
+     onCheckpoint:async checkpoint=>{await writeFile(join(dir,'generation-'+checkpoint.round+'.json'),JSON.stringify(checkpoint,null,2),{flag:'wx'})}};
+    report=autonomous?await generateAutonomousLocalCarousel({publicationDate:JSON.parse(context).publicationDate,timeoutMs,env:process.env,...callbacks,onEvidence:async(name,value)=>{await writeFile(join(dir,name+'.json'),JSON.stringify(value,null,2),{flag:'wx'})}}):await generateLocalDraft(context,model,{...localInference,target:task.execution.target,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs),totalBudgetMs:timeoutMs,resumeCheckpoint,revisionNotes,...callbacks});
     const text=JSON.stringify({status:'UNCONFIRMED_LOCAL_DRAFT',target:task.execution.target,value:report,approved:false,published:false},null,2);
     await writeFile(join(dir,'draft.json'),text,{flag:'wx'});artifacts=[{path:'draft.json',sha256:createHash('sha256').update(text).digest('hex')}];ok=true;
    }else{report=await indexReferences({cache,model,limit:1,localInference:{...localInference,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs)},log:()=>{}});ok=report.errors.length===0&&report.blocked===0&&(report.analyzed+report.reused)>0;}
@@ -81,6 +85,13 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
   if(draft)execution.artifacts=result.artifacts;
   const proof=join(dir,'execution.json');
   await writeFile(proof,JSON.stringify(execution,null,2)+'\n',{flag:'wx'});
+  if(autonomous&&success&&!contentBlocked){
+   const rendered=spawnSync(process.execPath,[join(root,'tools/persona-production-carousel-browser-e2e.mjs')],{cwd:root,encoding:'utf8',timeout:2400000,maxBuffer:4*1024*1024,windowsHide:true,
+    env:{...process.env,PERSONA_PRODUCTION_VISUAL_REVIEW:'1',PERSONA_PRODUCTION_HANDOFF_ID:basename(dir),PERSONA_PRODUCTION_OUTPUT:join(dir,'export'),PERSONA_PREVIEW_URL:process.env.PERSONA_PUBLICATION_PREVIEW_URL}});
+   await writeFile(join(dir,'canvas-export-log.json'),JSON.stringify({exitCode:rendered.status,error:rendered.error?.message??null,stdout:rendered.stdout,stderr:rendered.stderr},null,2),{flag:'wx'});
+   if(rendered.error||rendered.status!==0)throw Error('Persona Canvas export did not complete; text checkpoint preserved');
+   execution.productionExport=join(dir,'export');
+  }
   const next=await updateBoard({input:file,id,to:contentBlocked?'BLOCKED':success?'DONE':'FAILED',
    expectedRevision:running.revision,evidence:success?(draft?'Unconfirmed local draft saved; not implementation or author approval':reference?'Bounded local reference index saved evidence':'Allowlisted local test exited successfully'):undefined,
    note:success?(draft?'Read draft.json and verify every claim independently':reference?'Reference observation checkpoint saved; not author approval':'Local test completed'):'Local operation failed; inspect execution.json',

@@ -1,3 +1,5 @@
+import backgrounds from '../../../config/carousel-backgrounds.json';
+import type {CinematicBackground} from './personaEditorialBackgrounds';
 import {personaSha256} from './personaBrowserIntegrity';
 import content from '../../../config/carousel-fridge-hum.json';
 import images from '../public/carousel-backgrounds/fridge-hum-v1/provenance.json';
@@ -32,7 +34,8 @@ export async function prepareFridgeHumCarousel(post=createFridgeHumCarousel()):P
  return prepareEditorialBackgrounds(post);
 }
 /** Reuse only catalogued illustrations with exact recorded provenance, not film stills. */
-export function productionBackground(postId:string,assetId:string){
+export function productionBackground(postId:string,assetId:string):CinematicBackground{
+ if(assetId.startsWith('library-')){const id=assetId.slice(8);if(!Object.hasOwn(backgrounds.library,id))throw Error('Unknown production image');return {libraryId:id as CinematicBackground['libraryId']}}
  const match=/^fridge-([1-7])$/.exec(assetId);if(!match)throw Error('Unknown production image');
  const asset=images[Number(match[1])-1];
  // Recorded after viewing these exact catalogued originals. This is asset crop

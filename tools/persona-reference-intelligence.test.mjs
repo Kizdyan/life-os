@@ -8,9 +8,18 @@ import {indexReferences,retrieveReferenceFrames,validateFrameFeatures,describeRe
 import {FOLDERS} from './persona-yandex-library.mjs';
 const feature={dimension:'typography',status:'observed',observation:'Классическая типографика',application:'Крупный заголовок'};
 const opinion={features:[feature],tags:['типографика','заголовок']};
+test('topic selection accepts a bounded schema/token budget without loading another provider',async()=>{
+ let seen;const server=createServer((req,res)=>{if(req.method==='GET'){res.end(JSON.stringify(req.url==='/api/ps'?{models:[]}:{models:[{name:'test-local',size:1024}]}));return}let b='';req.on('data',x=>b+=x);req.on('end',()=>{seen=JSON.parse(b);res.end(JSON.stringify({message:{content:JSON.stringify({summary:'Choice',findings:[],nextActions:[],draft:{topics:[]}})}}))})});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ try{await generateLocalDraft(JSON.stringify({task:'Choose from supplied sources'}),'test-local',{target:'topics',endpoint:'http://127.0.0.1:'+server.address().port,timeoutMs:1000,maxOutputTokens:512,responseSchema:{type:'object'}});assert.equal(seen.options.num_predict,512);assert.deepEqual(seen.format,{type:'object'})}finally{server.closeAllConnections();await new Promise(r=>server.close(r))}
+});
 test('independent production contexts exclude controller carryover without altering original sources',()=>{
  const raw=JSON.stringify({task:'New story',sources:[{url:'https://source.test'}],previousDraftExcerpt:'Old story',draft:{slides:['Old']},history:['Old'],input:{facts:['A']}});
  const clean=JSON.parse(isolateLocalDraftContext(raw,'carousel'));assert.equal(clean.previousDraftExcerpt,undefined);assert.equal(clean.draft,undefined);assert.equal(clean.history,undefined);assert.deepEqual(clean.input,{facts:['A']});assert.match(raw,/Old story/);
+});
+test('autonomous copy must introduce its selected work and preserve exact bounded source anchors',()=>{
+ const source={url:'https://theasc.com/articles/test',content:'First evidence. Second evidence. Third evidence. Fourth evidence. Final evidence.'},context={input:{autonomous:true,selectedTopic:{workTitle:'Тестовый фильм'}},sources:[source],visualAssets:[1,2,3,4,5].map(i=>({id:'asset-'+i}))};
+ const draft={title:'Новая история',angle:'Угол',caption:'Подпись.',musicProposal:'Музыка, права неизвестны.',slides:[1,2,3,4,5].map(i=>({headline:i===1?'Фильм «Тестовый фильм»':'Новая мысль '+i,body:'Законченное пояснение.',sourceUrls:[source.url],assetId:'asset-'+i})),grounding:['First evidence.','Second evidence.','Third evidence.','Fourth evidence.','Final evidence.'].map((quote,i)=>({index:i+1,sourceUrl:source.url,quote}))};
+ assert.deepEqual(localDraftProblems({draft},'carousel',context),[]);const bad=structuredClone(draft);bad.grounding[0].quote='Invented claim';bad.slides[0].headline='Без контекста';const errors=localDraftProblems({draft:bad},'carousel',context);assert.ok(errors.includes('WORK_CONTEXT_MISSING'));assert.ok(errors.includes('UNSUPPORTED_SOURCE_ANCHOR'));
 });
 test('carousel readiness requires distinct sourced slides, delivered asset selections and music proposal',()=>{
  const context={sources:[{url:'https://source.test/a'}],visualAssets:[1,2,3,4,5].map(i=>({id:'fridge-'+i}))};

@@ -16,6 +16,65 @@ const hash=b=>createHash('sha256').update(b).digest('hex');
 function unzip(buf){const files=[];let at=0;while(at+30<=buf.length&&buf.readUInt32LE(at)===0x04034b50){
  const length=buf.readUInt32LE(at+18),names=buf.readUInt16LE(at+26),extra=buf.readUInt16LE(at+28),start=at+30+names+extra;
  assert.ok(start+length<=buf.length);files.push({name:buf.subarray(at+30,at+30+names).toString('utf8'),bytes:buf.subarray(start,start+length)});at=start+length;}return files;}
+// The local producer exports through the SAME editor and Canvas renderer.
+// No text, topic, composition or assets are authored by this test adapter.
+if(process.env.PERSONA_PRODUCTION_HANDOFF_ID){
+ try{
+  const id=process.env.PERSONA_PRODUCTION_HANDOFF_ID;
+  assert.match(id,/^[-A-Za-z0-9]{1,80}$/);
+  const base=new URL(process.env.PERSONA_PREVIEW_URL||'http://127.0.0.1:3000');
+  assert.ok(['127.0.0.1','localhost'].includes(base.hostname),'Local review server required');
+  const context=await browser.newContext({viewport:{width:390,height:844},acceptDownloads:true});
+  let paidRequests=0;const errors=[];
+  await context.route(/https:\/\/(api\.openai\.com|api\.perplexity\.ai|openrouter\.ai)\//,r=>{paidRequests++;return r.abort()});
+  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(base.origin+'/#persona',{waitUntil:'domcontentloaded'});
+  await page.getByTestId('open-carousel-fridge-hum').click({timeout:15000});
+  const panel=page.getByTestId('editorial-research-import');await panel.locator('summary').click();
+  await panel.getByRole('button',{name:'Получить результаты производства',exact:true}).click();
+  const row=panel.locator('[data-handoff-id="'+id+'"]');await row.waitFor({timeout:20000});
+  await row.getByRole('button',{name:'Открыть в редакторе',exact:true}).click();
+  const editor=page.getByTestId('persona-editorial-studio');
+  const ready=page.waitForEvent('download',{timeout:90000});
+  await editor.getByRole('button',{name:'Скачать черновик для проверки',exact:true}).click();
+  const zip=join(out,'publication-20261130-DRAFT.zip');await(await ready).saveAs(zip);
+  const files=unzip(await readFile(zip)),pngs=files.filter(f=>/^slide-\d\d\.png$/.test(f.name));
+  assert.equal(pngs.length,5);
+  const permitted=/^(slide-\d\d\.png|caption\.txt|contact-sheet\.png|draft\.json|review-manifest\.json|research-sources\.json|image-provenance\.json|music-proposal\.txt|source-evidence\.json)$/;
+  for(const f of files){if(!permitted.test(f.name))continue;await writeFile(join(out,f.name),f.bytes)}
+  for(const p of pngs){assert.equal(p.bytes.readUInt32BE(16),1080);assert.equal(p.bytes.readUInt32BE(20),1350)}
+  const post=JSON.parse(files.find(f=>f.name==='draft.json').bytes),manifest=JSON.parse(files.find(f=>f.name==='review-manifest.json').bytes);
+  assert.equal(post.research.production.id,id);assert.equal(post.scheduledDate,'2026-11-30');
+  assert.equal(post.compositionPreset,'cream-editorial-v1');assert.equal(manifest.publicationAllowed,false);
+  for(const key of ['topic','content','design','textApproved','designApproved'])assert.ok(post.approvals[key]===false||post.approvals[key]===undefined);
+  assert.ok((post.approvals.checklist??[]).every(v=>v===false));
+  assert.ok(post.research.sourceItems.every(x=>!x.reviewed));
+  for(const name of ['caption.txt','contact-sheet.png','research-sources.json','image-provenance.json','music-proposal.txt'])assert.ok(files.find(f=>f.name===name)?.bytes.length,name);
+  for(let i=0;i<pngs.length;i++){
+   await editor.getByRole('button',{name:'Проверить слайд '+(i+1),exact:true}).click();
+   await page.waitForFunction(async expected=>{const img=document.querySelector('[data-testid="research-draft-preview"]');if(!img)return false;try{const b=await(await fetch(img.src)).arrayBuffer();return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b))).map(x=>x.toString(16).padStart(2,'0')).join('')===expected}catch{return false}},hash(pngs[i].bytes),{timeout:20000});
+   await page.getByTestId('research-draft-preview').screenshot({path:join(out,'mobile-slide-0'+(i+1)+'.png')});
+  }
+  assert.equal(paidRequests,0);assert.deepEqual(errors,[]);
+  const mobile=await page.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:innerWidth}));
+  assert.ok(mobile.width<=mobile.viewport+2,JSON.stringify(mobile));
+  await page.screenshot({path:join(out,'mobile-persona-draft.png'),fullPage:true});
+  await writeFile(join(out,'browser-QA.json'),JSON.stringify({handoffId:id,slides:5,pngSize:'1080x1350',previewMatchesExport:true,paidRequests,authorApprovalsUnchanged:true,publicationBlocked:true,mobile,sha256:pngs.map(f=>({file:f.name,sha256:hash(f.bytes)}))},null,2)+'\n');
+  // Use Persona's existing real-PNG critic with the author's actual reference bank.
+  if(process.env.PERSONA_PRODUCTION_VISUAL_REVIEW==='1'){
+  const opinions=[];
+  page.on('response',async response=>{if(!response.url().endsWith('/carousel-visual-review')||response.request().method()!=='POST')return;try{const opinion=await response.json();if(opinion.provider==='ollama-local'){opinions.push(opinion);await writeFile(join(out,'visual-review-'+opinion.index+'.json'),JSON.stringify(opinion,null,2)+'\n')}}catch{}});
+  const critic=page.getByTestId('persona-carousel-visual-review');
+  await critic.getByRole('button',{name:'Проверить оформление',exact:true}).click();
+  await page.waitForFunction(()=>{const s=document.querySelector('[data-testid="persona-carousel-visual-review"]');return s&&(/Проверено 5 из 5.*(?:Предложены правки|Требуется авторская оценка)/s.test(s.textContent)||Boolean(s.querySelector('[role="alert"]')))},null,{timeout:1800000});
+  const criticText=await critic.innerText();
+  await writeFile(join(out,'visual-review-summary.json'),JSON.stringify({status:opinions.length===5?(opinions.some(o=>o.status==='REVISION_SUGGESTED')?'NEEDS_REVISION':'AUTHOR_REVIEW_REQUIRED'):'BLOCKED',slidesReviewed:opinions.length,approved:false,published:false,observations:criticText},null,2)+'\n');
+  assert.equal(opinions.length,5,'Visual critic incomplete: '+criticText);
+  }
+  await context.close();console.log('PERSONA_AUTONOMOUS_EXPORT_PASS');
+ }finally{await browser.close()}
+ process.exit(0);
+}
 try{
  const context=await browser.newContext({viewport:{width:390,height:844},acceptDownloads:true});
  let paidRequests=0;
