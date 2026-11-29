@@ -6,10 +6,10 @@ Plan all compatible authorized destinations together, with separate delivery rec
 
 ## Confirmed incident update (author report + Metricool readback)
 
-- 26 Nov: manual-notification record 443242357 had autoPublish=false, no public URL; separate automatic 443285878 failed with PNG rejection; retry 443517539 claimed PUBLISHED and returned TikTok ID 7712555823381105940.
-- 27 Nov: first attempt failed on pixel dimensions; retry 444557473 claimed PUBLISHED and returned TikTok ID 7712884040671513876.
+- 26 Nov: manual-notification record [private receipt] had autoPublish=false, no public URL; separate automatic [private receipt] failed with PNG rejection; retry [private receipt] claimed PUBLISHED and returned TikTok ID [private receipt].
+- 27 Nov: first attempt failed on pixel dimensions; retry [private receipt] claimed PUBLISHED and returned TikTok ID [private receipt].
 - Author reports deleting both automatically published invisible posts and independently reposting the carousels. The old IDs are superseded and must not be retried or used for analytics. Replacement IDs are not known; do not guess them.
-- 28 Nov Whiplash: Instagram 444620570 10:00 MSK, TikTok 444620826 12:00 MSK, five approved slides; planner PENDING, autoPublish=true; no schedule/content change authorized by this repair. TikTok requested PUBLIC_TO_EVERYONE; derivative URLs specify 864x1080, actual provider bytes still need independent decode verification.
+- 28 Nov Whiplash: Instagram [private receipt] 10:00 MSK, TikTok [private receipt] 12:00 MSK, five approved slides; planner PENDING, autoPublish=true; no schedule/content change authorized by this repair. TikTok requested PUBLIC_TO_EVERYONE; derivative URLs specify 864x1080, actual provider bytes still need independent decode verification.
 - Both accounts connected; personal TikTok stays personal. Metricool TikTok posts queries return empty rows even on 90-day range, including narrow metric sets. Nightly sync documented by provider; empty is DATA_UNAVAILABLE, not zero. Instagram 2427 reported followers includes past artificial inflation according to author; real count unknown.
 
 ## Implementation and acceptance

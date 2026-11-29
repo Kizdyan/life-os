@@ -241,7 +241,7 @@ async function renderSlide(post:EditorialPost,slide:EditorialSlide,index:number)
  if(post.compositionPreset==='cream-editorial-v1'){
   let blob:Blob|undefined;
   if(slide.visual==='archive-photo'){
-   if(slide.photoRef&&isGeneratedBackgroundRef(slide.photoRef))throw Error('Нельзя выдавать созданный фон за оригинал');
+   if(slide.photoRef&&isGeneratedBackgroundRef(slide.photoRef))throw Error('Image provenance: нельзя выдавать созданный фон за оригинал');
    const stored=slide.photoRef?await readEditorialImageByRef(slide.photoRef):await readEditorialImage(post.id,slide.id);
    blob=stored?.blob;
   }else if(slide.background){
@@ -499,6 +499,7 @@ export async function buildEditorialReviewExport(post:EditorialPost,{sourceEvide
    authorApprovals:post.approvals,slides:images.length,width:1080,height:1350})},
   {name:'research-sources.json',data:json(post.research??null)},
   {name:'image-provenance.json',data:json(await editorialImageProvenance(post))});
+ if(post.research?.musicProposal)files.push({name:'music-proposal.txt',data:enc.encode(post.research.musicProposal)});
  const technical=post.research?.discovery?.mode==='discover'||localVisualReview?await inspectEditorialRenderedSlides(images):null;
  if(technical)files.push({name:'render-quality.json',data:json(technical)});
  let visualStatus:'BLOCKED'|'REVISION_SUGGESTED'|'AUTHOR_REVIEW_REQUIRED'='BLOCKED';

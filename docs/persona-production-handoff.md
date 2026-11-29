@@ -27,7 +27,7 @@ Author decisions and originals are stored per browser. The existing full Persona
 
 ## TikTok external blocker
 
-Read-only planner inspection of the latest automatic attempt: Metricool planner `444620826`, native video ID `7713145528338418962`, requested public privacy and reported PUBLISHED. The five delivered assets are JPEG, 864×1080; the former PNG format failure does not explain this attempt. HTTP 200 oEmbed was also obtained for both this attempt and an author-supplied manual control; that is **not proof of public visibility**.
+Read-only planner inspection of the latest automatic attempt: requested public privacy and reported PUBLISHED. Account and publication identifiers are retained only in private evidence outside Git. The five delivered assets are JPEG, 864×1080; the former PNG format failure does not explain this attempt. HTTP 200 oEmbed was also obtained for both this attempt and an author-supplied manual control; that is **not proof of public visibility**.
 
 The connected planner exposes no native publish ID, moderation/failure trace, or final privacy readback. Next evidence needed: Metricool support/native status trace for that exact planner attempt. Do not infer shadowban, moderation rejection, or an unaudited API client from this receipt. No repost, deletion, privacy change or support message was sent.
 

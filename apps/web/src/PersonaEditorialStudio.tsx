@@ -26,7 +26,7 @@ import {
  UNAPPROVED_PUBLICATION_MESSAGE,UNAPPROVED_DESIGN_MESSAGE,type PublicationCarouselId
 } from './personaEditorialPublish';
 import {importFreshResearchCarousel,RESEARCH_CAROUSEL_EXAMPLE,RESEARCH_PROMPT} from './personaResearchCarousel';
-import {importProductionHandoff} from './personaProductionHandoff';
+import {prepareProductionHandoff} from './personaProductionHandoff';
 import {personaWorkerUrl} from './personaWorkerUrl';
 import {carouselReviewInput,currentCarouselReview,validateCarouselReviewReceipt,independentEditorialGate} from './personaCarouselIndependentReview';
 import {generateMissingAutonomousBackgrounds,missingAutonomousBackgrounds} from './personaCarouselImageBatch';
@@ -633,8 +633,8 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
     {productionResults.map((raw,i)=>{
      const item=raw as {id?:string;status?:string;blockers?:string[]};
      const labels:Record<string,string>={CAPTION_MISSING:'Нет общей подписи',SLIDES_INCOMPLETE:'Слайды не завершены',SOURCE_REVIEW_REQUIRED:'Источники не подтверждены',AUTHOR_REVIEW_REQUIRED:'Ожидает решения автора',IMAGE_ASSETS_NOT_VERIFIED:'Нет проверенного комплекта изображений',MUSIC_SELECTION_NOT_VERIFIED:'Музыка не подтверждена'};
-     return <div key={item.id??i}><span>Карусель · {item.status}</span>{item.blockers?.map(code=><p key={code}>{labels[code]??code}</p>)} <button type="button" disabled={item.status!=='UNCONFIRMED'} onClick={()=>{
-      try{const ready=importProductionHandoff(raw);const existing=loadEditorialStore(localStorage).posts.find(p=>p.id===ready.id);if(!existing)onCreate(ready);onSelect(ready.id)}
+     return <div key={item.id??i}><span>Карусель · {item.status}</span>{item.blockers?.map(code=><p key={code}>{labels[code]??code}</p>)} <button type="button" disabled={item.status!=='UNCONFIRMED'} onClick={async()=>{
+      try{const ready=await prepareProductionHandoff(raw);const existing=loadEditorialStore(localStorage).posts.find(p=>p.id===ready.id);if(!existing)onCreate(ready);onSelect(ready.id)}
       catch(e){setProductionMessage('Нужна доработка производственного результата: '+(e as Error).message)}
      }}>Открыть в редакторе</button></div>;
     })}
@@ -748,6 +748,7 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
      <p>ИИ-отчёт не заменяет авторскую проверку. Неподтверждённые факты блокируют утверждение текста.</p>
     </div>}
     {post.research.provider==='local-worker'&&<p role="status">Результат локального производства · контрольная сумма {post.research.production?.sha256.slice(0,12)}. Это неподтверждённый черновик.{!post.caption.trim()?' Общая подпись ещё не подготовлена.':''} Изображения, факты и музыка требуют отдельной проверки.</p>}
+    {post.research.musicProposal&&<p>Предложение по музыке (права и выбор не утверждены): {post.research.musicProposal}</p>}
     {post.research.discovery&&<p role="status">Источник: Perplexity · {post.research.discovery.model} · {post.research.discovery.mode==='discover'?'самостоятельный выбор темы':'поиск заданной темы'}. Факты ещё не проверены.</p>}
     <p>Изображения и текст можно проверить до утверждения. Этот ZIP — черновик; разрешение на публикацию он не даёт.</p>
     {post.id===FRIDGE_HUM_ID&&<p>Новые иллюстрации созданы встроенным генератором Codex и импортированы в Persona. Это не кадры фильма, не копия V14 и не выполненная генерация через Worker. Источники и авторские решения требуют вашего отдельного подтверждения.</p>}

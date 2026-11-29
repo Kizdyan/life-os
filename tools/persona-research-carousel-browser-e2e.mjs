@@ -108,6 +108,13 @@ try{
  await editor.getByRole('button',{name:'Слайд 4'}).first().click();
  await archive.locator('[data-archive-key]').first().click();
  assert.equal(await editor.getByTestId('editorial-selected-photo').count(),1,'Reused source key is visible');
+ // Cream requires delivered media on EVERY slide. Reuse this explicitly synthetic
+ // test original via the existing archive picker; never permit empty production art.
+ for(const index of [1,2,5,6,7,8]){
+  await editor.getByRole('button',{name:'Слайд '+index,exact:true}).click();
+  await archive.locator('[data-archive-key]').first().click();
+ }
+ await editor.getByRole('button',{name:'Слайд 4',exact:true}).click();
  const preview=editor.getByTestId('research-exact-preview');
  await preview.waitFor({timeout:20000});
  const dimensions=await preview.evaluate(async img=>{

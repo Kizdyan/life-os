@@ -31,6 +31,12 @@ test('actual image bytes reach only local vision endpoint; no approval claim',as
  assert.equal(result.sha256,request.sha256);assert.equal(result.approved,false);assert.equal(result.published,false);
  assert.equal(result.status,'AUTHOR_REVIEW_REQUIRED');
 });
+test('explicit 11435 profile preserves model context and never discovers on 11434',async()=>{
+ const calls=[];const localInference={endpoint:'http://127.0.0.1:11435',contextLength:65536,timeoutMs:1800000,keepAlive:'30m'};
+ const result=await reviewCarouselVisual({request,model:'qwen3.6:27b-q4_K_M',localInference,fetchImpl:async(url,init)=>{calls.push(url);if(url.endsWith('/show'))return {ok:true,json:async()=>({capabilities:['vision']})};const body=JSON.parse(init.body);assert.equal(body.options.num_ctx,65536);assert.equal(body.keep_alive,'30m');return {ok:true,json:async()=>({message:{content:JSON.stringify(opinion)}})}}});
+ assert.ok(calls.every(u=>u.startsWith(localInference.endpoint)));assert.equal(result.approved,false);
+ await assert.rejects(reviewCarouselVisual({request,model:'vision',localInference:{...localInference,endpoint:'https://remote.test'}}),/loopback/);
+});
 test('low scores produce revision advice; nonvision model and invalid response fail closed',async()=>{
  assert.throws(()=>validateVisualOpinion({...opinion,scores:{...opinion.scores,readability:6}}));
  const fetchImpl=async(url)=>({ok:true,json:async()=>url.endsWith('/show')?{capabilities:['vision']}:{message:{content:JSON.stringify({...opinion,scores:{...opinion.scores,readability:2}})}}});

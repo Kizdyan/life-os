@@ -29,8 +29,20 @@ export function createFridgeHumCarousel(now?:string):EditorialPost{
 /** Import actual new tool-generated images into the existing immutable local media store.
  * This performs local asset reads, NOT a live image-provider request. */
 export async function prepareFridgeHumCarousel(post=createFridgeHumCarousel()):Promise<EditorialPost>{
- for(const [i,asset] of images.entries()){
-  const bg=post.slides[i].background!,response=await fetch('/carousel-backgrounds/fridge-hum-v1/'+asset.file);
+ return prepareEditorialBackgrounds(post);
+}
+/** Reuse only catalogued illustrations with exact recorded provenance, not film stills. */
+export function productionBackground(postId:string,assetId:string){
+ const match=/^fridge-([1-7])$/.exec(assetId);if(!match)throw Error('Unknown production image');
+ const asset=images[Number(match[1])-1];
+ return {libraryId:'empty-stage' as const,generatedRef:postId+'/bg-fridge-'+asset.sha256.slice(0,24),sha256:asset.sha256,
+  provenance:{provider:'codex-imagegen' as const,model:asset.model,prompt:asset.prompt,createdAt:asset.createdAt}};
+}
+export async function prepareEditorialBackgrounds(post:EditorialPost):Promise<EditorialPost>{
+ for(const [i,slide] of post.slides.entries()){
+  const bg=slide.background;if(!bg?.generatedRef)continue;
+  const asset=images.find(a=>a.sha256===bg.sha256);if(!asset)throw Error('Unknown production image hash');
+  const response=await fetch('/carousel-backgrounds/fridge-hum-v1/'+asset.file);
   if(!response.ok)throw Error('Не найдена иллюстрация '+(i+1));
   const blob=await response.blob();
   const digest=await personaSha256(await blob.arrayBuffer());

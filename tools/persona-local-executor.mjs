@@ -59,7 +59,7 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
    if(draft){
     const contextRoot=process.env.PERSONA_NIGHT_CONTEXT_DIR;if(!contextRoot)throw Error('Explicit private night context directory required');
     const context=await readFile(join(resolve(contextRoot),task.execution.target+'.json'),'utf8');if(Buffer.byteLength(context)>24000)throw Error('Night input too large');
-    report=await generateLocalDraft(context,model,{...localInference,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs)});
+    report=await generateLocalDraft(context,model,{...localInference,target:task.execution.target,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs)});
     const text=JSON.stringify({status:'UNCONFIRMED_LOCAL_DRAFT',target:task.execution.target,value:report,approved:false,published:false},null,2);
     await writeFile(join(dir,'draft.json'),text,{flag:'wx'});artifacts=[{path:'draft.json',sha256:createHash('sha256').update(text).digest('hex')}];ok=true;
    }else{report=await indexReferences({cache,model,limit:1,localInference:{...localInference,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs)},log:()=>{}});ok=report.errors.length===0&&report.blocked===0&&(report.analyzed+report.reused)>0;}
@@ -69,15 +69,16 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
    env:{...process.env,CI:'true'}
   });
   const success=!result.error&&result.status===0;
+  const contentBlocked=draft&&success&&JSON.parse(result.stdout).readiness?.content==='BLOCKED';
   execution={schemaVersion:1,kind:draft?'LOCAL_UNCONFIRMED_DRAFT':reference?'LOCAL_REFERENCE_INDEX':'LOCAL_NODE_TEST',taskId:id,script,startedAt,
-   finishedAt:new Date().toISOString(),status:success?'PASS':'FAIL',
+   finishedAt:new Date().toISOString(),status:contentBlocked?'BLOCKED':success?'PASS':'FAIL',technicalStatus:success?'COMPLETED':'FAILED',contentStatus:draft&&success?(JSON.parse(result.stdout).readiness?.content??'UNCONFIRMED'):null,
    exitCode:result.status,error:result.error?.message??null,
    stdout:(result.stdout??'').slice(-100000),stderr:(result.stderr??'').slice(-100000),
    command:draft?['existing local provider','structured draft only']:reference?['existing indexReferences','limit=1']:['node','--test',script],shellUsed:false,qualityApproved:false};
   if(draft)execution.artifacts=result.artifacts;
   const proof=join(dir,'execution.json');
   await writeFile(proof,JSON.stringify(execution,null,2)+'\n',{flag:'wx'});
-  const next=await updateBoard({input:file,id,to:success?'DONE':'FAILED',
+  const next=await updateBoard({input:file,id,to:contentBlocked?'BLOCKED':success?'DONE':'FAILED',
    expectedRevision:running.revision,evidence:success?(draft?'Unconfirmed local draft saved; not implementation or author approval':reference?'Bounded local reference index saved evidence':'Allowlisted local test exited successfully'):undefined,
    note:success?(draft?'Read draft.json and verify every claim independently':reference?'Reference observation checkpoint saved; not author approval':'Local test completed'):'Local operation failed; inspect execution.json',
    evidenceFile:success?proof:undefined});

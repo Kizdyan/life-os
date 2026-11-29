@@ -590,7 +590,7 @@ export function createPersonaMediaWorker(config=parseWorkerArgs(process.argv.sli
     const body=await json(req,12*1024*1024);
     if(ideationBusy||directorPending||activeExport||musicBusy||hookBusy||producerBusy||quickRender.isBusy()||[...sessions.values()].some(j=>j.state==='running'))fail('Local AI is busy');
     ideationBusy=true;
-    try{respond(res,200,await (config.visualReview??reviewCarouselVisual)({request:body,model:(config.apiEnv??process.env).PERSONA_CAROUSEL_VISION_MODEL,referenceCache:(config.apiEnv??process.env).PERSONA_YANDEX_CACHE_DIR}));}
+    try{respond(res,200,await (config.visualReview??reviewCarouselVisual)({request:body,model:(config.apiEnv??process.env).PERSONA_CAROUSEL_VISION_MODEL,referenceCache:(config.apiEnv??process.env).PERSONA_YANDEX_CACHE_DIR,localInference:referenceProviderOptions(config.apiEnv??process.env)}));}
     finally{ideationBusy=false}return;
    }
    if(req.method==='POST'&&url.pathname==='/carousel-creative-revision'){

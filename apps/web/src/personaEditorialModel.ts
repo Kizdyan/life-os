@@ -188,6 +188,7 @@ export type EditorialSlide={brandTrialStyle?:BrandTrialStyle;id:string;text:stri
 /** Imported research is evidence supplied by a person, not automatic fact verification. */
 export type EditorialResearch={
  provider:'manual'|'perplexity'|'local-worker';
+ musicProposal?:string;
  production?:{id:string;sha256:string};
  /** Optional provider receipt; presence does not establish claim accuracy. */
  discovery?:{mode:'topic'|'discover';model:string;receivedAt:string};

@@ -4,10 +4,33 @@ import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:http';
-import {indexReferences,retrieveReferenceFrames,validateFrameFeatures,describeReferenceFrame,referenceProviderOptions,referenceMemoryGuard,generateLocalDraft} from './persona-reference-intelligence.mjs';
+import {indexReferences,retrieveReferenceFrames,validateFrameFeatures,describeReferenceFrame,referenceProviderOptions,referenceMemoryGuard,generateLocalDraft,localDraftProblems,isolateLocalDraftContext} from './persona-reference-intelligence.mjs';
 import {FOLDERS} from './persona-yandex-library.mjs';
 const feature={dimension:'typography',status:'observed',observation:'Классическая типографика',application:'Крупный заголовок'};
 const opinion={features:[feature],tags:['типографика','заголовок']};
+test('independent production contexts exclude controller carryover without altering original sources',()=>{
+ const raw=JSON.stringify({task:'New story',sources:[{url:'https://source.test'}],previousDraftExcerpt:'Old story',draft:{slides:['Old']},history:['Old'],input:{facts:['A']}});
+ const clean=JSON.parse(isolateLocalDraftContext(raw,'carousel'));assert.equal(clean.previousDraftExcerpt,undefined);assert.equal(clean.draft,undefined);assert.equal(clean.history,undefined);assert.deepEqual(clean.input,{facts:['A']});assert.match(raw,/Old story/);
+});
+test('carousel readiness requires distinct sourced slides, delivered asset selections and music proposal',()=>{
+ const context={sources:[{url:'https://source.test/a'}],visualAssets:[1,2,3,4,5].map(i=>({id:'fridge-'+i}))};
+ const draft={title:'Конкретная история',angle:'Профессиональное наблюдение',caption:'Подпись',musicProposal:'Авторский тон, права требуют подтверждения',slides:Array.from({length:5},(_,i)=>({headline:'Факт '+i,body:'Новая деталь',sourceUrls:['https://source.test/a'],assetId:'fridge-'+(i+1)}))};
+ assert.deepEqual(localDraftProblems({draft},'carousel',context),[]);
+ assert.ok(localDraftProblems({draft:{...draft,slides:Array(5).fill(draft.slides[0])}},'carousel',context).includes('DUPLICATE_SLIDES'));
+ assert.ok(localDraftProblems({draft:{...draft,caption:''}},'carousel',context).includes('CAPTION_MISSING'));
+ const bad=structuredClone(draft);bad.slides[0].sourceUrls=['https://invented.test'];assert.ok(localDraftProblems({draft:bad},'carousel',context).includes('UNPROVIDED_SOURCE'));
+});
+test('carousel uses two bounded own-draft passes and blocks incomplete final content',async()=>{
+ const context={sources:[{url:'https://source.test/a'}],visualAssets:[1,2,3,4,5].map(i=>({id:'fridge-'+i}))},requests=[];
+ const draft={title:'История',angle:'Кино',caption:'Подпись',musicProposal:'Авторская запись, права не утверждены',slides:Array.from({length:5},(_,i)=>({headline:'Факт '+i,body:'Деталь',sourceUrls:['https://source.test/a'],assetId:'fridge-'+(i+1)}))};
+ const value={summary:'Наблюдение',findings:[],nextActions:[],draft};let incomplete=false;
+ const server=createServer((req,res)=>{if(req.method==='GET'){res.end(JSON.stringify(req.url==='/api/ps'?{models:[]}:{models:[{name:'test-local',size:1024}]}));return}let body='';req.on('data',c=>body+=c);req.on('end',()=>{requests.push(JSON.parse(body));res.end(JSON.stringify({done_reason:'stop',message:{content:JSON.stringify(incomplete?{...value,draft:{...draft,caption:''}}:value)}}))})});
+ await new Promise(done=>server.listen(0,'127.0.0.1',done));
+ try{const options={endpoint:'http://127.0.0.1:'+server.address().port,timeoutMs:1000,target:'carousel'};
+  const good=await generateLocalDraft(JSON.stringify(context),'test-local',options);assert.equal(requests.length,2);assert.equal(good.readiness.content,'AUTHOR_REVIEW_REQUIRED');assert.equal(good.readiness.independence,'SAME_MODEL_NOT_INDEPENDENT');assert.equal(requests[0].options.num_predict,3600);assert.match(requests[1].messages[1].content,/ownDraft/);
+  incomplete=true;const bad=await generateLocalDraft(JSON.stringify(context),'test-local',options);assert.equal(requests.length,4);assert.equal(bad.readiness.content,'BLOCKED');assert.ok(bad.readiness.problems.includes('CAPTION_MISSING'));
+ }finally{server.closeAllConnections();await new Promise(done=>server.close(done))}
+});
 test('local structured drafts refuse truncated responses and retain no author approval',async()=>{
  let truncated=false;
  const server=createServer((req,res)=>{if(req.method==='GET'){res.end(JSON.stringify(req.url==='/api/ps'?{models:[]}:{models:[{name:'test-local',size:1024}]}));return}req.resume();req.on('end',()=>res.end(JSON.stringify({done_reason:truncated?'length':'stop',message:{content:JSON.stringify({summary:'Наблюдение',findings:[],nextActions:[],draft:{approved:false}})}})))});
