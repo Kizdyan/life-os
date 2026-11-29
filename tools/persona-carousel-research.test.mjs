@@ -1,13 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {generatePersonaCarouselResearch,discoverLocalEditorialSources,generateAutonomousLocalCarousel} from './persona-carousel-research.mjs';
 import {createPersonaMediaWorker} from './persona-media-worker.mjs';
 const u1='https://www.filmexample.org/interview';
 test('autonomous local route lets the model choose after actual discovery/history and never calls a paid provider',async()=>{
- const source={url:'https://theasc.com/articles/new-film',title:'Test Film interview',content:'Test Film evidence '.repeat(200),sha256:'a'.repeat(64)},seen=[],evidence=[];
+ const source={url:'https://theasc.com/articles/new-film',title:'Test Film interview',content:'Production evidence '.repeat(200),sha256:'a'.repeat(64)},seen=[],evidence=[];
  const topic={title:'Новая история',angle:'Профессиональная история',workTitle:'Тестовый фильм',originalWorkTitle:'Test Film',sourceUrls:[source.url]};
  const result=await generateAutonomousLocalCarousel({publicationDate:'2026-11-30',env:{PERSONA_CAROUSEL_VISION_MODEL:'test-local',PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:11435'},historyLoader:async()=>({entries:[{text:'Предыдущий пост'}],reserved:[],previousUrls:[],sourceSha256:'b'.repeat(64)}),discover:async()=>({sources:[source]}),onEvidence:async(n,v)=>evidence.push(n),generate:async(prompt,model,options)=>{const context=JSON.parse(prompt);seen.push(context);return options.target==='topics'?{draft:{topics:[topic]}}:{draft:{title:'Выбрано самой моделью'},readiness:{content:'AUTHOR_REVIEW_REQUIRED'}}}});
  assert.equal(seen.length,2);assert.equal(seen[0].input.history[0].text,'Предыдущий пост');assert.equal(seen[1].input.selectedTopic.title,topic.title);assert.equal(seen[1].sources[0].content,source.content);assert.ok(seen[1].visualAssets.some(a=>a.id==='library-piano-key'));assert.equal(result.autonomy.paidCalls,0);assert.equal(result.draft.publicationDate,'2026-11-30');assert.ok(evidence.includes('discovered-sources'));
@@ -173,4 +173,17 @@ test('worker discovery uses existing auth, consent and rate limit before invokin
   for(let i=0;i<5;i++){const response=await post(req);assert.equal(response.status,200);assert.equal((await response.json()).status,'UNVERIFIED')}
   assert.equal((await post(req)).status,400);assert.equal(calls,5);
  }finally{await new Promise(r=>worker.server.close(r));await rm(root,{recursive:true,force:true})}
+});
+
+test('recovers actual saved selection without repeating research or inference and binds original source title',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'production-source-recovery-'));let calls=0;
+ try{
+  const source={url:'https://theasc.com/articles/test-film',title:'Test Film interview',content:'Production evidence '.repeat(100),sha256:'a'.repeat(64),fetchedAt:new Date().toISOString()};
+  const selection={summary:'Test',findings:[],nextActions:[],draft:{topics:[{title:'Тема',angle:'Профессиональный подход',workTitle:'Непроверенный перевод',originalWorkTitle:'Test Film',sourceUrls:[source.url]}]}};
+  await writeFile(join(dir,'publication-history.json'),JSON.stringify({entries:[{text:'Old post'}],reserved:[]}));
+  await writeFile(join(dir,'discovered-sources.json'),JSON.stringify({sources:[source]}));
+  await writeFile(join(dir,'topic-response.json'),JSON.stringify({model:'test-local',approved:false,published:false,response:{done_reason:'stop',message:{content:JSON.stringify(selection)}}}));
+  await generateAutonomousLocalCarousel({publicationDate:'2026-11-30',env:{PERSONA_PRODUCTION_RECOVERY_DIR:dir,PERSONA_CAROUSEL_VISION_MODEL:'test-local',PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:11435'},historyLoader:async()=>{throw Error('Must not reload')},discover:async()=>{throw Error('Must not repeat')},generate:async(prompt,model,options)=>{calls++;assert.equal(options.target,'carousel');assert.equal(JSON.parse(prompt).input.selectedTopic.workTitle,'Test Film');return {draft:{title:'Production'},readiness:{content:'AUTHOR_REVIEW_REQUIRED'}}}});
+  assert.equal(calls,1);
+ }finally{await rm(dir,{recursive:true,force:true})}
 });

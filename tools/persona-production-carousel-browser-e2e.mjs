@@ -62,11 +62,12 @@ if(process.env.PERSONA_PRODUCTION_HANDOFF_ID){
   await writeFile(join(out,'browser-QA.json'),JSON.stringify({handoffId:id,slides:5,pngSize:'1080x1350',previewMatchesExport:true,paidRequests,authorApprovalsUnchanged:true,publicationBlocked:true,mobile,sha256:pngs.map(f=>({file:f.name,sha256:hash(f.bytes)}))},null,2)+'\n');
   // Use Persona's existing real-PNG critic with the author's actual reference bank.
   if(process.env.PERSONA_PRODUCTION_VISUAL_REVIEW==='1'){
-  const opinions=[];
-  page.on('response',async response=>{if(!response.url().endsWith('/carousel-visual-review')||response.request().method()!=='POST')return;try{const opinion=await response.json();if(opinion.provider==='ollama-local'){opinions.push(opinion);await writeFile(join(out,'visual-review-'+opinion.index+'.json'),JSON.stringify(opinion,null,2)+'\n')}}catch{}});
+  const opinions=[],pendingReviews=[];
+  page.on('response',response=>{if(!response.url().endsWith('/carousel-visual-review')||response.request().method()!=='POST')return;pendingReviews.push((async()=>{try{const opinion=await response.json();if(opinion.provider==='ollama-local'){opinions.push(opinion);await writeFile(join(out,'visual-review-'+opinion.index+'.json'),JSON.stringify(opinion,null,2)+'\n')}}catch{}})())});
   const critic=page.getByTestId('persona-carousel-visual-review');
   await critic.getByRole('button',{name:'Проверить оформление',exact:true}).click();
   await page.waitForFunction(()=>{const s=document.querySelector('[data-testid="persona-carousel-visual-review"]');return s&&(/Проверено 5 из 5.*(?:Предложены правки|Требуется авторская оценка)/s.test(s.textContent)||Boolean(s.querySelector('[role="alert"]')))},null,{timeout:1800000});
+  await Promise.all(pendingReviews);
   const criticText=await critic.innerText();
   await writeFile(join(out,'visual-review-summary.json'),JSON.stringify({status:opinions.length===5?(opinions.some(o=>o.status==='REVISION_SUGGESTED')?'NEEDS_REVISION':'AUTHOR_REVIEW_REQUIRED'):'BLOCKED',slidesReviewed:opinions.length,approved:false,published:false,observations:criticText},null,2)+'\n');
   assert.equal(opinions.length,5,'Visual critic incomplete: '+criticText);
