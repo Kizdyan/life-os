@@ -30,7 +30,7 @@ export function validateExecution(task){
   throw Error('Task execution not explicitly allowlisted');
  return task.execution.file;
 }
-export async function executeLocalTest({input,id,output,expectedRevision,timeoutMs=120000}={}){
+export async function executeLocalTest({input,id,output,expectedRevision,timeoutMs=120000,resumeCheckpoint,revisionNotes}={}){
  if(!Number.isInteger(expectedRevision)||expectedRevision<0)throw Error('Expected board revision required');
  if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>3600000)throw Error('Invalid timeout');
  const file=resolve(input),dir=resolve(output);
@@ -42,6 +42,7 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
  if(task.dependsOn.some(dep=>board.tasks.find(x=>x.id===dep)?.status!=='DONE'))throw Error('Dependencies incomplete');
  const script=validateExecution(task);
  const reference=script==='reference-index',draft=script==='local-draft';
+ if(resumeCheckpoint!==undefined&&(!draft||task.execution.target!=='carousel'))throw Error('Only carousel draft checkpoints can resume');
  const absolute=resolve(root,script);
  if(isAbsolute(script)||relative(root,absolute).startsWith('..'))throw Error('Invalid script path');
  // Reserve output before any execution, never overwrite previous evidence.
@@ -59,7 +60,7 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
    if(draft){
     const contextRoot=process.env.PERSONA_NIGHT_CONTEXT_DIR;if(!contextRoot)throw Error('Explicit private night context directory required');
     const context=await readFile(join(resolve(contextRoot),task.execution.target+'.json'),'utf8');if(Buffer.byteLength(context)>24000)throw Error('Night input too large');
-    report=await generateLocalDraft(context,model,{...localInference,target:task.execution.target,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs),totalBudgetMs:timeoutMs,
+    report=await generateLocalDraft(context,model,{...localInference,target:task.execution.target,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs),totalBudgetMs:timeoutMs,resumeCheckpoint,revisionNotes,
      onRawResponse:async response=>{await writeFile(join(dir,'response-'+response.round+'.json'),JSON.stringify(response,null,2),{flag:'wx'})},
      onCheckpoint:async checkpoint=>{await writeFile(join(dir,'generation-'+checkpoint.round+'.json'),JSON.stringify(checkpoint,null,2),{flag:'wx'})}});
     const text=JSON.stringify({status:'UNCONFIRMED_LOCAL_DRAFT',target:task.execution.target,value:report,approved:false,published:false},null,2);

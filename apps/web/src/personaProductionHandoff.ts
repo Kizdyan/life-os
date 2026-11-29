@@ -7,6 +7,9 @@ export function importProductionHandoff(raw:unknown){
  const x=raw as Handoff;
  if(!x||x.status!=='UNCONFIRMED'||!/^[-a-zA-Z0-9]{1,80}$/.test(x.id)||!/^[a-f0-9]{64}$/.test(x.sha256))throw Error('Не подтверждён результат производства');
  const p=x.draft?.draft;if(!p||!Array.isArray(p.slides))throw Error('Производитель ещё не подготовил слайды');
+ // Older producer receipts can be structurally valid while a JSON grammar cut
+ // explanatory text at its character ceiling. Preserve the evidence, not a broken export.
+ if(p.slides.some((s:Record<string,unknown>)=>typeof s.body==='string'&&s.body.trim().length>=110&&s.body.length<=120&&!/[.!?…][»”"')\]]?$/u.test(s.body.trim())))throw Error('Оборванное пояснение производителя: требуется законченная короткая фраза');
  const global=Array.isArray(p.sourceUrls)?p.sourceUrls:[];
  const slides=p.slides.map((v:Record<string,unknown>)=>({text:typeof v.text==='string'?v.text:[v.headline,v.body].filter(Boolean).join('\n\n'),
   ...(typeof (v.visualDirection??v.assetRequirements)==='string'?{visualDirection:String(v.visualDirection??v.assetRequirements)}:{}),interpretation:v.interpretation===true,

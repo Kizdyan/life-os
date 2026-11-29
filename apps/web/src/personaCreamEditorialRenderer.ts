@@ -1,6 +1,12 @@
 import type {EditorialSlide} from './personaEditorialModel';
 import {wrapEditorialText} from './personaEditorialTypography';
 export const CREAM_EDITORIAL_VERSION='cream-editorial-render-v2-approved-contract';
+/** Source-space crop, retaining the asset's recorded subject instead of its empty text area. */
+export function creamPhotoCrop(width:number,height:number,targetWidth:number,targetHeight:number,focus={x:.5,y:.5}){
+ if([width,height,targetWidth,targetHeight].some(n=>!Number.isFinite(n)||n<=0)||[focus.x,focus.y].some(n=>!Number.isFinite(n)||n<0||n>1))throw Error('Invalid photographic crop');
+ const scale=Math.max(targetWidth/width,targetHeight/height),cropWidth=targetWidth/scale,cropHeight=targetHeight/scale;
+ return {x:Math.max(0,Math.min(width-cropWidth,focus.x*width-cropWidth/2)),y:Math.max(0,Math.min(height-cropHeight,focus.y*height-cropHeight/2)),width:cropWidth,height:cropHeight};
+}
 /** Keep the original wording. Use authored hierarchy when present, otherwise split only on paragraph boundaries. */
 export function creamEditorialCopy(slide:EditorialSlide){
  if(slide.headline!==undefined)return {kicker:slide.kicker??'',headline:slide.headline,body:[slide.highlight,slide.body].filter(Boolean).join('\n\n')};
@@ -38,7 +44,7 @@ export async function renderCreamEditorial(slide:EditorialSlide,index:number,blo
  draw(headline,76,titleY);
  // Approved examples use inset photographic windows, not full-bleed bands.
  const imageX=index===0?40:64,imageW=1080-imageX*2,image=await createImageBitmap(blob);
- try{const scale=Math.max(imageW/image.width,imageH/image.height);c.save();c.beginPath();c.rect(imageX,imageY,imageW,imageH);c.clip();c.drawImage(image,imageX+(imageW-image.width*scale)/2,imageY+(imageH-image.height*scale)/2,image.width*scale,image.height*scale);c.restore()}finally{image.close()}
+ try{const crop=creamPhotoCrop(image.width,image.height,imageW,imageH,slide.background?.focalPoint);c.drawImage(image,crop.x,crop.y,crop.width,crop.height,imageX,imageY,imageW,imageH)}finally{image.close()}
  if(body.lines.length){
   if(panel){c.fillStyle='#29231D';c.fillRect(0,imageEnd,1080,1350-imageEnd);c.fillStyle='#F2E9DC';draw(body,76,imageEnd+50)}
   else{c.fillStyle=ink;c.globalAlpha=.5;c.fillRect(76,imageEnd+40,144,1.5);c.globalAlpha=1;draw(body,76,imageEnd+76)}

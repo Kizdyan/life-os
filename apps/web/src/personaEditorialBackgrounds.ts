@@ -1,7 +1,7 @@
 import config from '../../../config/carousel-backgrounds.json';
 /** Generated images have their own immutable namespace, never an author's archive label. */
 export function isGeneratedBackgroundRef(ref:string):boolean{return /\/bg-[A-Za-z0-9-]+$/.test(ref)}
-export type CinematicBackground={libraryId:keyof typeof config.library;generatedRef?:string;sha256?:string;provenance?:{provider:'openai'|'codex-imagegen';model:string;prompt:string;createdAt:string}};
+export type CinematicBackground={libraryId:keyof typeof config.library;generatedRef?:string;sha256?:string;focalPoint?:{x:number;y:number};provenance?:{provider:'openai'|'codex-imagegen';model:string;prompt:string;createdAt:string}};
 export function libraryBackground(index:number):CinematicBackground{
  return {libraryId:config.sequence[index%config.sequence.length] as CinematicBackground['libraryId']};
 }
@@ -11,6 +11,7 @@ export function backgroundAssetUrl(background:CinematicBackground):string{
 export function validCinematicBackground(value:unknown):value is CinematicBackground{
  if(!value||typeof value!=='object')return false;
  const b=value as CinematicBackground;
+ if(b.focalPoint!==undefined&&(!b.focalPoint||!Number.isFinite(b.focalPoint.x)||!Number.isFinite(b.focalPoint.y)||b.focalPoint.x<0||b.focalPoint.x>1||b.focalPoint.y<0||b.focalPoint.y>1))return false;
  if(b.provenance&&(!b.generatedRef||!['openai','codex-imagegen'].includes(b.provenance.provider)||typeof b.provenance.model!=='string'||!b.provenance.model.trim()||b.provenance.model.length>80||typeof b.provenance.prompt!=='string'||!b.provenance.prompt.trim()||b.provenance.prompt.length>2000||!Number.isFinite(Date.parse(b.provenance.createdAt))))return false;
  return Object.hasOwn(config.library,b.libraryId)&&
   (b.generatedRef===undefined?b.sha256===undefined:

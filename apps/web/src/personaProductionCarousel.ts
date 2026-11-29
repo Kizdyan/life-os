@@ -35,7 +35,10 @@ export async function prepareFridgeHumCarousel(post=createFridgeHumCarousel()):P
 export function productionBackground(postId:string,assetId:string){
  const match=/^fridge-([1-7])$/.exec(assetId);if(!match)throw Error('Unknown production image');
  const asset=images[Number(match[1])-1];
- return {libraryId:'empty-stage' as const,generatedRef:postId+'/bg-fridge-'+asset.sha256.slice(0,24),sha256:asset.sha256,
+ // Recorded after viewing these exact catalogued originals. This is asset crop
+ // metadata, not a generated image or a per-publication layout override.
+ const focus=[{x:.77,y:.73},{x:.72,y:.54},{x:.83,y:.49},{x:.76,y:.65},{x:.87,y:.40},{x:.82,y:.75},{x:.80,y:.80}][Number(match[1])-1];
+ return {libraryId:'empty-stage' as const,generatedRef:postId+'/bg-fridge-'+asset.sha256.slice(0,24),sha256:asset.sha256,focalPoint:focus,
   provenance:{provider:'codex-imagegen' as const,model:asset.model,prompt:asset.prompt,createdAt:asset.createdAt}};
 }
 export async function prepareEditorialBackgrounds(post:EditorialPost):Promise<EditorialPost>{

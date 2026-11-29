@@ -14,6 +14,7 @@ export async function readEditorialHandoffs(root){
    const sha256=createHash('sha256').update(raw).digest('hex');
    if(receipt.artifacts?.length&&!receipt.artifacts.some(a=>a.path==='draft.json'&&a.sha256===sha256))throw Error('Handoff artifact changed');
    const p=draft.value?.draft;
+   if(Array.isArray(p?.slides)&&p.slides.some(s=>typeof s.body==='string'&&s.body.trim().length>=110&&s.body.length<=120&&!/[.!?…][»”"')\]]?$/u.test(s.body.trim())))throw Error('Severed producer copy');
    const blockers=['SOURCE_REVIEW_REQUIRED','AUTHOR_REVIEW_REQUIRED'];
    if(!p?.caption?.trim())blockers.push('CAPTION_MISSING');
    if(!Array.isArray(p?.slides)||p.slides.length<5)blockers.push('SLIDES_INCOMPLETE');

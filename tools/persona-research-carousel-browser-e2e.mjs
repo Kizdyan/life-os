@@ -40,6 +40,13 @@ try{
  const page=await context.newPage(),errors=[];
  page.on('pageerror',error=>errors.push(error.message));
  await page.goto(origin+'/#persona',{waitUntil:'domcontentloaded'});
+ const reorderedProvenance=await page.evaluate(async()=>{
+  const producer=await import('/src/personaProductionCarousel.ts'),model=await import('/src/personaEditorialModel.ts'),media=await import('/src/personaEditorialMedia.ts');
+  const post=await producer.prepareFridgeHumCarousel(model.applyCreamEditorial(producer.createFridgeHumCarousel()));
+  post.slides=[...post.slides].reverse();
+  return (await media.editorialImageProvenance(post)).map(r=>({reused:r.v1AssetReused,mode:r.generationMode}));
+ });
+ assert.ok(reorderedProvenance.every(r=>r.reused===true&&r.mode==='external-tool-import'),'Reordering existing illustrations must not relabel them as newly generated');
  const chooser=page.getByTestId('editorial-topic-chooser');
  await chooser.waitFor({timeout:25000});
  const intake=chooser.getByTestId('editorial-research-import');

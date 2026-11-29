@@ -538,7 +538,8 @@ export async function editorialImageProvenance(post:EditorialPost){
    const digest=await sha(stored.blob);if(digest!==s.background.sha256)throw Error('SHA-256 фона изменился');
    return {slideId:s.id,source:'provider-generated',sha256:digest,originalRef:s.background.generatedRef,...s.background.provenance,
     generationMode:s.background.provenance?.provider==='codex-imagegen'?'external-tool-import':s.background.provenance?'worker-api':'legacy-metadata-incomplete',
-    ...treatment,...(post.compositionPreset?{v1AssetReused:digest===fridgeV1Images[index]?.sha256&&s.background.provenance?.provider==='codex-imagegen'}:{})};
+    ...(s.background.focalPoint?{cropFocalPoint:s.background.focalPoint}:{}),
+    ...treatment,...(post.compositionPreset?{v1AssetReused:fridgeV1Images.some(asset=>asset.sha256===digest)&&s.background.provenance?.provider==='codex-imagegen'}:{})};
   }
   if(s.background){
    const response=await fetch(backgroundAssetUrl(s.background));if(!response.ok)throw Error('Нет библиотечного фона');

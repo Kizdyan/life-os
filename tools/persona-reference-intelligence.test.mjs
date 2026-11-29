@@ -43,6 +43,22 @@ test('local structured drafts refuse truncated responses and retain no author ap
  try{const options={endpoint:'http://127.0.0.1:'+server.address().port,timeoutMs:1000};assert.equal((await generateLocalDraft('Provided public data','test-local',options)).draft.approved,false);truncated=true;await assert.rejects(generateLocalDraft('Provided data','test-local',options),/budget exhausted/);await assert.rejects(generateLocalDraft('x','bad:cloud',options));}
  finally{server.closeAllConnections();await new Promise(done=>server.close(done))}
 });
+
+test('a verified checkpoint resumes with one bounded correction rather than repeating production',async()=>{
+ const {createHash}=await import('node:crypto');
+ const context=JSON.stringify({task:'Complete this same story',sources:[{url:'https://source.test'}],visualAssets:[1,2,3,4,5].map(i=>({id:'fridge-'+i}))});
+ const value={summary:'Сохранённая редакция',findings:[],nextActions:[],draft:{title:'Музыка в кино',angle:'Работа композитора',caption:'Публичная подпись',musicProposal:'Собственная запись, права на проверке',slides:[1,2,3,4,5].map(i=>({headline:'Наблюдение '+i,body:'Законченная мысль.',sourceUrls:['https://source.test'],assetId:'fridge-'+i,interpretation:false}))}};
+ const checkpoint={version:1,round:2,model:'test-local',contextSha256:createHash('sha256').update(isolateLocalDraftContext(context,'carousel')).digest('hex'),value,problems:[],approved:false,published:false};let calls=0;
+ const server=createServer((req,res)=>{if(req.method==='GET'){res.end(JSON.stringify(req.url==='/api/ps'?{models:[]}:{models:[{name:'test-local',size:1024}]}));return}req.resume();req.on('end',()=>{calls++;res.end(JSON.stringify({done_reason:'stop',message:{content:JSON.stringify(value)}}))})});
+ await new Promise(done=>server.listen(0,'127.0.0.1',done));
+ try{
+  const options={endpoint:'http://127.0.0.1:'+server.address().port,timeoutMs:1000,target:'carousel',resumeCheckpoint:checkpoint},saved=[];
+  const result=await generateLocalDraft(context,'test-local',{...options,onCheckpoint:async c=>saved.push(c)});
+  assert.equal(calls,1);assert.equal(saved[0].round,3);assert.equal(result.readiness.content,'AUTHOR_REVIEW_REQUIRED');assert.equal(result.readiness.approved,false);
+  await assert.rejects(generateLocalDraft(context,'test-local',{...options,resumeCheckpoint:{...checkpoint,contextSha256:'0'.repeat(64)}}),/checkpoint/i);
+  await assert.rejects(generateLocalDraft(context,'test-local',{...options,resumeCheckpoint:{...checkpoint,round:3}}),/checkpoint/i);assert.equal(calls,1);
+ }finally{server.closeAllConnections();await new Promise(done=>server.close(done))}
+});
 async function fixture(){
  const cache=await mkdtemp(join(tmpdir(),'persona-ref-')),dir=join(cache,'catalogs',FOLDERS[1]),thumbs=join(dir,'thumbnails');
  await mkdir(thumbs,{recursive:true});const assets=[];
