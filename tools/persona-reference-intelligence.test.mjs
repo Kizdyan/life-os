@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:http';
-import {indexReferences,retrieveReferenceFrames,validateFrameFeatures,describeReferenceFrame,referenceProviderOptions,referenceMemoryGuard,generateLocalDraft,localDraftProblems,isolateLocalDraftContext,localCarouselSchema} from './persona-reference-intelligence.mjs';
+import {indexReferences,retrieveReferenceFrames,validateFrameFeatures,describeReferenceFrame,referenceProviderOptions,referenceMemoryGuard,generateLocalDraft,localDraftProblems,isolateLocalDraftContext,localCarouselSchema,localDraftRevisionDiagnostics} from './persona-reference-intelligence.mjs';
 import {FOLDERS} from './persona-yandex-library.mjs';
 const feature={dimension:'typography',status:'observed',observation:'Классическая типографика',application:'Крупный заголовок'};
 const opinion={features:[feature],tags:['типографика','заголовок']};
@@ -32,6 +32,7 @@ test('carousel readiness requires distinct sourced slides, delivered asset selec
  assert.ok(localDraftProblems({draft:{...draft,caption:''}},'carousel',context).includes('CAPTION_MISSING'));
  const bad=structuredClone(draft);bad.slides[0].sourceUrls=['https://invented.test'];assert.ok(localDraftProblems({draft:bad},'carousel',context).includes('UNPROVIDED_SOURCE'));
  assert.ok(localDraftProblems({draft:{...draft,caption:'Pежиссёр рассказал историю.'}},'carousel',context).includes('MIXED_CYRILLIC_GLYPHS'));
+ assert.ok(localDraftProblems({draft:{...draft,caption:'Мелодия на андском лютне.'}},'carousel',context).some(p=>p.startsWith('RUSSIAN_AGREEMENT')));
  const mixed=structuredClone(draft);mixed.slides[0].headline='Pежиссёр';assert.ok(localDraftProblems({draft:mixed},'carousel',context).includes('MIXED_CYRILLIC_GLYPHS'));
  assert.ok(localDraftProblems({draft:{...draft,caption:'SOURCE_PASS'}},'carousel',context).includes('PUBLIC_CAPTION_HAS_TECHNICAL_MARKERS'));
  const cut=structuredClone(draft);cut.slides[0].body='Бёруэлл рассматривал перкуссию, но она возвращала фильм в привычный жанр. Он выбрал протяжённые тона, которые не домин';
@@ -45,7 +46,7 @@ test('carousel uses two bounded own-draft passes and blocks incomplete final con
  const server=createServer((req,res)=>{if(req.method==='GET'){res.end(JSON.stringify(req.url==='/api/ps'?{models:[]}:{models:[{name:'test-local',size:1024}]}));return}let body='';req.on('data',c=>body+=c);req.on('end',()=>{requests.push(JSON.parse(body));res.end(JSON.stringify({done_reason:'stop',message:{content:JSON.stringify(incomplete?{...value,draft:{...draft,caption:''}}:value)}}))})});
  await new Promise(done=>server.listen(0,'127.0.0.1',done));
  try{const options={endpoint:'http://127.0.0.1:'+server.address().port,timeoutMs:1000,target:'carousel'};
-  const checkpoints=[];const good=await generateLocalDraft(JSON.stringify(context),'test-local',{...options,onCheckpoint:async c=>checkpoints.push(c)});assert.deepEqual(checkpoints.map(c=>c.round),[1,2]);assert.ok(checkpoints.every(c=>c.approved===false&&/^[a-f0-9]{64}$/.test(c.contextSha256)));assert.equal(requests.length,2);assert.equal(good.readiness.content,'AUTHOR_REVIEW_REQUIRED');assert.equal(good.readiness.independence,'SAME_MODEL_NOT_INDEPENDENT');assert.equal(requests[0].options.num_predict,3600);assert.match(requests[1].messages[1].content,/ownDraft/);
+  const checkpoints=[];const good=await generateLocalDraft(JSON.stringify(context),'test-local',{...options,onCheckpoint:async c=>checkpoints.push(c)});assert.deepEqual(checkpoints.map(c=>c.round),[1,2]);assert.ok(checkpoints.every(c=>c.approved===false&&/^[a-f0-9]{64}$/.test(c.contextSha256)));assert.equal(requests.length,2);assert.equal(good.readiness.content,'AUTHOR_REVIEW_REQUIRED');assert.equal(good.readiness.independence,'SAME_MODEL_NOT_INDEPENDENT');assert.equal(requests[0].options.num_predict,3600);assert.match(requests[1].messages[1].content,/ownDraft/);assert.match(requests[1].messages[0].content,/validationProblems.*invalidFragments/s);assert.match(requests[1].messages[0].content,/sources.*visualAssets/s);
   incomplete=true;const bad=await generateLocalDraft(JSON.stringify(context),'test-local',options);assert.equal(requests.length,4);assert.equal(bad.readiness.content,'BLOCKED');assert.ok(bad.readiness.problems.includes('CAPTION_MISSING'));
  }finally{server.closeAllConnections();await new Promise(done=>server.close(done))}
 });
@@ -223,4 +224,9 @@ test('autonomous source anchors are selected from actual bounded source fragment
  const schema=localCarouselSchema({input:{autonomous:true},sources:[{url:'https://theasc.com/articles/source',content}],visualAssets:[]});
  const quotes=schema.properties.draft.properties.grounding.items.properties.quote.enum;
  assert.ok(quotes.length>1&&quotes.length<=120);for(const q of quotes){assert.ok(content.includes(q));assert.ok(q.split(' ').length<=5)}
+});
+
+test('revision diagnostics locate reproduced mixed glyphs and agreement without editing the draft',()=>{
+ const value={draft:{caption:'Публичная подпись.',slides:[{headline:'Тайна',body:'Музыка Рapa Нui на андском лютне.'}]}},before=JSON.stringify(value);
+ const d=localDraftRevisionDiagnostics(value);assert.ok(d.some(x=>x.invalidToken==='Рapa'&&x.field==='slides[0].body'));assert.ok(d.some(x=>x.invalidToken==='Нui'));assert.ok(d.some(x=>x.invalidToken==='на андском лютне'));assert.equal(JSON.stringify(value),before);
 });
