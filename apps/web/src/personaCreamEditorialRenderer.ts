@@ -1,6 +1,6 @@
 import type {EditorialSlide} from './personaEditorialModel';
 import {wrapEditorialText} from './personaEditorialTypography';
-export const CREAM_EDITORIAL_VERSION='cream-editorial-render-v2-approved-contract';
+export const CREAM_EDITORIAL_VERSION='cream-editorial-render-v3-number-units';
 /** Source-space crop, retaining the asset's recorded subject instead of its empty text area. */
 export function creamPhotoCrop(width:number,height:number,targetWidth:number,targetHeight:number,focus={x:.5,y:.5}){
  if([width,height,targetWidth,targetHeight].some(n=>!Number.isFinite(n)||n<=0)||[focus.x,focus.y].some(n=>!Number.isFinite(n)||n<0||n>1))throw Error('Invalid photographic crop');
@@ -27,7 +27,7 @@ export async function renderCreamEditorial(slide:EditorialSlide,index:number,blo
  const ink='#292119';c.textBaseline='top';
  const measure=(value:string,width:number,max:number,min:number,family:string,weight:number,leading:number,maxLines:number)=>{
   if(!value.trim())return {lines:[] as string[],size:max,step:Math.ceil(max*leading),family,weight};
-  for(let size=max;size>=min;size-=2){c.font=weight+' '+size+'px "'+family+'"';let lines:string[];try{lines=wrapEditorialText(value,width,s=>c.measureText(s).width)}catch{continue}if(lines.length<=maxLines)return {lines,size,step:Math.ceil(size*leading),family,weight}}
+  for(let size=max;size>=min;size-=2){c.font=weight+' '+size+'px "'+family+'"';let lines:string[];try{lines=wrapEditorialText(value,width,s=>c.measureText(s).width,true)}catch{continue}if(lines.length<=maxLines)return {lines,size,step:Math.ceil(size*leading),family,weight}}
   throw Error('Текст не помещается в Cream Editorial: сократите формулировку, не обрезая смысл.');
  };
  const headline=measure(copy.headline,928,index===0?106:100,80,'Persona Editorial Literata',400,1.08,4);

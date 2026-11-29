@@ -12,6 +12,13 @@ it('keeps Russian prepositions attached without changing copy',()=>{
  expect(lines.join(' ')).toBe(text);
  for(const line of lines)expect(line).not.toMatch(/(?:^|\s)(в|и|на)$/u);
 });
+it('Cream keeps a number and its frequency unit together without changing legacy wrapping or words',()=>{
+ const text='Частота холодильника: 60 Гц в сцене с монетой',measure=(s:string)=>s.length*10;
+ const legacy=wrapEditorialText(text,160,measure),cream=wrapEditorialText(text,160,measure,true);
+ expect(legacy.some(s=>s.endsWith('60'))).toBe(true);
+ expect(cream.some(s=>s.endsWith('60'))).toBe(false);expect(cream.some(s=>s.startsWith('Гц'))).toBe(false);
+ expect(cream.join(' ')).toBe(text);
+});
 it('all zones honor 100px margins, body width and the larger 44–48px scale',()=>{
  for(const layout of HIERARCHY_LAYOUTS)for(const role of ['kicker','headline','highlight','body'] as const){
   const z=layout[role];if(!z)continue;
