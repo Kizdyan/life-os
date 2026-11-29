@@ -1,10 +1,23 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,rm,mkdir} from 'node:fs/promises';
+import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {executeLocalTest,validateExecution} from './persona-local-executor.mjs';
 const task=(id,file,status='READY')=>({id,status,dependsOn:[],priority:'P0',kind:'engineering',title:id,acceptance:'Node test PASS',execution:{type:'node-test',file}});
+test('saved incomplete carousel blocks the task while preserving technical completion and artifacts',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'local-draft-')),keys=['PERSONA_NIGHT_CONTEXT_DIR','PERSONA_YANDEX_CACHE_DIR','PERSONA_CAROUSEL_VISION_MODEL','PERSONA_REFERENCE_OLLAMA_ENDPOINT','PERSONA_REFERENCE_OLLAMA_CONTEXT','PERSONA_REFERENCE_OLLAMA_TIMEOUT_MS'],prior=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ const server=createServer((req,res)=>{if(req.method==='GET'){res.end(JSON.stringify(req.url==='/api/ps'?{models:[]}:{models:[{name:'test-local',size:1024}]}));return}req.resume();req.on('end',()=>res.end(JSON.stringify({done_reason:'stop',message:{content:JSON.stringify({summary:'Недостаточно данных',findings:[],nextActions:[],draft:{slides:[]}})}})))});
+ await new Promise(done=>server.listen(0,'127.0.0.1',done));
+ try{
+  await mkdir(join(root,'contexts'));await writeFile(join(root,'contexts/carousel.json'),JSON.stringify({task:'Produce',sources:[],visualAssets:[]}));
+  Object.assign(process.env,{PERSONA_NIGHT_CONTEXT_DIR:join(root,'contexts'),PERSONA_YANDEX_CACHE_DIR:root,PERSONA_CAROUSEL_VISION_MODEL:'test-local',PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:'+server.address().port,PERSONA_REFERENCE_OLLAMA_CONTEXT:'1024',PERSONA_REFERENCE_OLLAMA_TIMEOUT_MS:'1000'});
+  const input=join(root,'board.json');await writeFile(input,JSON.stringify({schemaVersion:1,revision:0,tasks:[{...task('CAROUSEL','unused'),kind:'production',execution:{type:'local-draft',target:'carousel'}}]}));
+  const result=await executeLocalTest({input,id:'CAROUSEL',output:join(root,'out'),expectedRevision:0,timeoutMs:1000});
+  assert.equal(result.technicalStatus,'COMPLETED');assert.equal(result.contentStatus,'BLOCKED');assert.equal(result.status,'BLOCKED');assert.equal(JSON.parse(await readFile(input,'utf8')).tasks[0].status,'BLOCKED');assert.equal(JSON.parse(await readFile(join(root,'out/draft.json'),'utf8')).approved,false);
+ }finally{for(const k of keys)if(prior[k]===undefined)delete process.env[k];else process.env[k]=prior[k];server.closeAllConnections();await new Promise(done=>server.close(done));await rm(root,{recursive:true,force:true})}
+});
 test('executor refuses arbitrary shell and unapproved scripts',()=>{
  assert.equal(validateExecution({kind:'production',execution:{type:'reference-index'}}),'reference-index');
  assert.equal(validateExecution({kind:'production',execution:{type:'local-draft',target:'persona-audit'}}),'local-draft');

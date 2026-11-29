@@ -32,7 +32,7 @@ export function validateExecution(task){
 }
 export async function executeLocalTest({input,id,output,expectedRevision,timeoutMs=120000}={}){
  if(!Number.isInteger(expectedRevision)||expectedRevision<0)throw Error('Expected board revision required');
- if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>1800000)throw Error('Invalid timeout');
+ if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>3600000)throw Error('Invalid timeout');
  const file=resolve(input),dir=resolve(output);
  const board=JSON.parse(await readFile(file,'utf8'));
  validateTaskBoard(board);
@@ -59,7 +59,8 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
    if(draft){
     const contextRoot=process.env.PERSONA_NIGHT_CONTEXT_DIR;if(!contextRoot)throw Error('Explicit private night context directory required');
     const context=await readFile(join(resolve(contextRoot),task.execution.target+'.json'),'utf8');if(Buffer.byteLength(context)>24000)throw Error('Night input too large');
-    report=await generateLocalDraft(context,model,{...localInference,target:task.execution.target,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs)});
+    report=await generateLocalDraft(context,model,{...localInference,target:task.execution.target,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs),totalBudgetMs:timeoutMs,
+     onCheckpoint:async checkpoint=>{await writeFile(join(dir,'generation-'+checkpoint.round+'.json'),JSON.stringify(checkpoint,null,2),{flag:'wx'})}});
     const text=JSON.stringify({status:'UNCONFIRMED_LOCAL_DRAFT',target:task.execution.target,value:report,approved:false,published:false},null,2);
     await writeFile(join(dir,'draft.json'),text,{flag:'wx'});artifacts=[{path:'draft.json',sha256:createHash('sha256').update(text).digest('hex')}];ok=true;
    }else{report=await indexReferences({cache,model,limit:1,localInference:{...localInference,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs)},log:()=>{}});ok=report.errors.length===0&&report.blocked===0&&(report.analyzed+report.reused)>0;}
@@ -81,7 +82,7 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
   const next=await updateBoard({input:file,id,to:contentBlocked?'BLOCKED':success?'DONE':'FAILED',
    expectedRevision:running.revision,evidence:success?(draft?'Unconfirmed local draft saved; not implementation or author approval':reference?'Bounded local reference index saved evidence':'Allowlisted local test exited successfully'):undefined,
    note:success?(draft?'Read draft.json and verify every claim independently':reference?'Reference observation checkpoint saved; not author approval':'Local test completed'):'Local operation failed; inspect execution.json',
-   evidenceFile:success?proof:undefined});
+   evidenceFile:success&&!contentBlocked?proof:undefined});
   return {...execution,revision:next.revision,reportSha256:createHash('sha256').update(JSON.stringify(execution)).digest('hex')};
  }catch(error){
   // A RUNNING task is intentionally not retried or marked DONE on infrastructure failure.
