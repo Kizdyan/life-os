@@ -60,6 +60,7 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
     const contextRoot=process.env.PERSONA_NIGHT_CONTEXT_DIR;if(!contextRoot)throw Error('Explicit private night context directory required');
     const context=await readFile(join(resolve(contextRoot),task.execution.target+'.json'),'utf8');if(Buffer.byteLength(context)>24000)throw Error('Night input too large');
     report=await generateLocalDraft(context,model,{...localInference,target:task.execution.target,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs),totalBudgetMs:timeoutMs,
+     onRawResponse:async response=>{await writeFile(join(dir,'response-'+response.round+'.json'),JSON.stringify(response,null,2),{flag:'wx'})},
      onCheckpoint:async checkpoint=>{await writeFile(join(dir,'generation-'+checkpoint.round+'.json'),JSON.stringify(checkpoint,null,2),{flag:'wx'})}});
     const text=JSON.stringify({status:'UNCONFIRMED_LOCAL_DRAFT',target:task.execution.target,value:report,approved:false,published:false},null,2);
     await writeFile(join(dir,'draft.json'),text,{flag:'wx'});artifacts=[{path:'draft.json',sha256:createHash('sha256').update(text).digest('hex')}];ok=true;

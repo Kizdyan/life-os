@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "style": "cream-editorial-v1",
+  "approvalScope": "visual-style-only",
+  "source": "docs/persona-approved-editorial-style-2026-11-27.md",
+  "references": [
+    {"id":"B135452A","series":"jaws","role":"cover"},
+    {"id":"1E80E4B6","series":"jaws","role":"fact"},
+    {"id":"A7635E1E","series":"jaws","role":"mechanism"},
+    {"id":"E8DB6638","series":"jaws","role":"effect"},
+    {"id":"82B59BAF","series":"jaws","role":"conclusion"},
+    {"id":"CAC18E12","series":"natural-acting","role":"cover"},
+    {"id":"EA3BD256","series":"natural-acting","role":"fact"},
+    {"id":"1844E036","series":"natural-acting","role":"mechanism"},
+    {"id":"A00CD2B2","series":"natural-acting","role":"effect"},
+    {"id":"4A0AEB6C","series":"natural-acting","role":"conclusion"}
+  ]
+}

@@ -18,7 +18,7 @@ import {inspectEditorialRenderedSlides} from './personaCarouselRenderQuality';
 import {reviewRenderedBlob,summarizeVisualPackage,type VisualOpinion} from './personaCarouselVisualReview';
 import {isLocalBrandTrialSlide} from './personaJawsBrandTrial';
 import {renderLocalBrandTrial} from './personaBrandTrialRenderer';
-import {renderCreamEditorial} from './personaCreamEditorialRenderer';
+import {renderCreamEditorial,creamEditorialRubric} from './personaCreamEditorialRenderer';
 import {photoDeliveryManifest} from './personaDeliveryPolicy';
 import {musicBriefRequest} from './personaMusicBrief';
 import {saveReviewArchive} from './personaReviewArchive';
@@ -249,7 +249,7 @@ async function renderSlide(post:EditorialPost,slide:EditorialSlide,index:number)
    blob=await readCinematicBackground(slide.background);
   }
   if(!blob)throw Error('Cream Editorial: нужен осмысленный визуальный материал для слайда '+(index+1));
-  return renderCreamEditorial(slide,index,blob);
+  return renderCreamEditorial(slide,index,blob,creamEditorialRubric(post.topic));
  }
  if(isLocalBrandTrialSlide(post,slide))return renderLocalBrandTrial(post,slide,index);
  if((!post.research||['cormorant-inter','literata-golos'].includes(post.fontPreset??''))&&(slide.background||slide.headline!==undefined))return renderCinematicSlide(post,slide,index);

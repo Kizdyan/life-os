@@ -432,7 +432,7 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
     ?targetId:'editorial-'+choice.kind+'-'+Date.now()+'-'+Math.random().toString(36).slice(2,7);
    const created=createEditorialFromTopic(id,choice);
    if(id.startsWith('photo-week-'))created.scheduledDate=undefined; // reserved calendar slot
-   onCreate(applyCreativeStyle(created,loadCreativeStyle(localStorage)));onSelect(id);setError('');
+   onCreate(applyCreativeStyle(created.kind==='carousel'?applyCreamEditorial(created):created,loadCreativeStyle(localStorage)));onSelect(id);setError('');
   }catch(e){setError((e as Error).message)}
  }
 
@@ -748,6 +748,7 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
      <p>ИИ-отчёт не заменяет авторскую проверку. Неподтверждённые факты блокируют утверждение текста.</p>
     </div>}
     {post.research.provider==='local-worker'&&<p role="status">Результат локального производства · контрольная сумма {post.research.production?.sha256.slice(0,12)}. Это неподтверждённый черновик.{!post.caption.trim()?' Общая подпись ещё не подготовлена.':''} Изображения, факты и музыка требуют отдельной проверки.</p>}
+    {post.research.provider==='local-worker'&&<p>Самопроверка одной модели не является независимой оценкой и не заменяет авторское решение.</p>}
     {post.research.musicProposal&&<p>Предложение по музыке (права и выбор не утверждены): {post.research.musicProposal}</p>}
     {post.research.discovery&&<p role="status">Источник: Perplexity · {post.research.discovery.model} · {post.research.discovery.mode==='discover'?'самостоятельный выбор темы':'поиск заданной темы'}. Факты ещё не проверены.</p>}
     <p>Изображения и текст можно проверить до утверждения. Этот ZIP — черновик; разрешение на публикацию он не даёт.</p>

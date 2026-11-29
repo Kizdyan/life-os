@@ -19,6 +19,11 @@ test('carousel readiness requires distinct sourced slides, delivered asset selec
  assert.ok(localDraftProblems({draft:{...draft,slides:Array(5).fill(draft.slides[0])}},'carousel',context).includes('DUPLICATE_SLIDES'));
  assert.ok(localDraftProblems({draft:{...draft,caption:''}},'carousel',context).includes('CAPTION_MISSING'));
  const bad=structuredClone(draft);bad.slides[0].sourceUrls=['https://invented.test'];assert.ok(localDraftProblems({draft:bad},'carousel',context).includes('UNPROVIDED_SOURCE'));
+ const mixed=structuredClone(draft);mixed.slides[0].headline='Pежиссёр';assert.ok(localDraftProblems({draft:mixed},'carousel',context).includes('MIXED_CYRILLIC_GLYPHS'));
+ assert.ok(localDraftProblems({draft:{...draft,caption:'SOURCE_PASS'}},'carousel',context).includes('PUBLIC_CAPTION_HAS_TECHNICAL_MARKERS'));
+ const cut=structuredClone(draft);cut.slides[0].body='Бёруэлл рассматривал перкуссию, но она возвращала фильм в привычный жанр. Он выбрал протяжённые тона, которые не домин';
+ assert.ok(localDraftProblems({draft:cut},'carousel',context).includes('COPY_LIMIT_TRUNCATION'));
+ const long=structuredClone(draft);long.slides[0].body='Длинное пояснение. '.repeat(9);assert.ok(localDraftProblems({draft:long},'carousel',context).includes('SLIDE_COPY_INVALID'));
 });
 test('carousel uses two bounded own-draft passes and blocks incomplete final content',async()=>{
  const context={sources:[{url:'https://source.test/a'}],visualAssets:[1,2,3,4,5].map(i=>({id:'fridge-'+i}))},requests=[];

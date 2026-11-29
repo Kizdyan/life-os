@@ -2,6 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
+import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
+import {registerApprovedCreamReferences,retrieveApprovedCreamReferences} from './persona-reference-intelligence.mjs';
+import {FOLDERS} from './persona-yandex-library.mjs';
 import {normalizeVisualReviewRequest,validateVisualOpinion,reviewCarouselVisual} from './persona-carousel-visual-review.mjs';
 // Actual structurally valid 1080x1350 grayscale PNG with deterministic pixels.
 function chunk(type,data){
@@ -15,6 +18,23 @@ const pixels=Buffer.alloc(1081*1350);for(let y=0;y<1350;y++)for(let x=1;x<=1080;
 const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',header),chunk('IDAT',deflateSync(pixels)),chunk('IEND',Buffer.alloc(0))]);
 const request={topic:'Кино',text:'Заголовок',index:1,total:7,png:png.toString('base64'),sha256:createHash('sha256').update(png).digest('hex')};
 const opinion={scores:{readability:4,hierarchy:4,composition:3,brandCoherence:4,imageRelevance:3},issues:[],summary:'Нужен авторский просмотр'};
+test('Cream critic refuses text-only style substitution without the original reference bank',async()=>{let calls=0;await assert.rejects(reviewCarouselVisual({request:{...request,styleContract:'cream-editorial-v1'},model:'vision',fetchImpl:async()=>{calls++;throw Error('must not infer')}}),/CREAM_REFERENCE_BANK_MISSING/);assert.equal(calls,0)});
+test('approved bank preserves exact originals, supplies actual role-matched image bytes and rejects changes',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'cream-bank-')),originals=join(root,'originals'),cache=join(root,'cache');await mkdir(originals);
+ const config=JSON.parse(await readFile(new URL('../config/persona-cream-reference-bank.json',import.meta.url),'utf8'));
+ try{
+  // Synthetic integrity fixtures only, never evidence of approved artwork.
+  for(const [i,r] of config.references.entries())await writeFile(join(originals,r.id+'.png'),Buffer.concat([png,Buffer.from([i])]));
+  const before=await readFile(join(originals,config.references[0].id+'.png'));
+  assert.equal((await registerApprovedCreamReferences({cache,originals})).count,10);
+  assert.equal((await registerApprovedCreamReferences({cache,originals})).reused,true);
+  const refs=await retrieveApprovedCreamReferences({cache,index:1,total:5});assert.equal(refs[0].referenceId,'B135452A');assert.equal(refs[1].referenceId,'CAC18E12');assert.deepEqual(Buffer.from(refs[0].image,'base64'),before);
+  const result=await reviewCarouselVisual({request:{...request,styleContract:'cream-editorial-v1'},model:'vision',referenceCache:cache,fetchImpl:async(url,init)=>{if(url.endsWith('/show'))return {ok:true,json:async()=>({capabilities:['vision']})};const body=JSON.parse(init.body);assert.equal(body.messages[1].images.length,3);assert.ok(body.messages[1].images.includes(refs[0].image));assert.match(body.messages[0].content,/Cream Editorial/);return {ok:true,json:async()=>({message:{content:JSON.stringify(opinion)}})}}});
+  assert.equal(result.referenceEvidence[0].preference,'author-approved-style-reference');assert.equal(result.approved,false);
+  const path=join(cache,'catalogs',FOLDERS[1],'approved-cream-originals',refs[0].assetSha256+'.png');await writeFile(path,Buffer.concat([png,Buffer.from([99])]));
+  await assert.rejects(retrieveApprovedCreamReferences({cache,index:1,total:5}),/bytes changed/);assert.deepEqual(await readFile(join(originals,config.references[0].id+'.png')),before);
+ }finally{await rm(root,{recursive:true,force:true})}
+});
 test('exact PNG and digest checked before review',()=>{
  assert.equal(normalizeVisualReviewRequest(request).sha256,request.sha256);
  for(const patch of [{sha256:'0'.repeat(64)},{index:8},{png:'AAAA'},{total:2}])assert.throws(()=>normalizeVisualReviewRequest({...request,...patch}));
@@ -37,6 +57,7 @@ test('explicit 11435 profile preserves model context and never discovers on 1143
  assert.ok(calls.every(u=>u.startsWith(localInference.endpoint)));assert.equal(result.approved,false);
  await assert.rejects(reviewCarouselVisual({request,model:'vision',localInference:{...localInference,endpoint:'https://remote.test'}}),/loopback/);
 });
+test('cancelled review never starts inference',async()=>{const controller=new AbortController();controller.abort();let calls=0;await assert.rejects(reviewCarouselVisual({request,model:'vision',signal:controller.signal,fetchImpl:async()=>{calls++;throw Error('must not run')}}));assert.equal(calls,0)});
 test('low scores produce revision advice; nonvision model and invalid response fail closed',async()=>{
  assert.throws(()=>validateVisualOpinion({...opinion,scores:{...opinion.scores,readability:6}}));
  const fetchImpl=async(url)=>({ok:true,json:async()=>url.endsWith('/show')?{capabilities:['vision']}:{message:{content:JSON.stringify({...opinion,scores:{...opinion.scores,readability:2}})}}});

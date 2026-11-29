@@ -6,6 +6,23 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {executeLocalTest,validateExecution} from './persona-local-executor.mjs';
 const task=(id,file,status='READY')=>({id,status,dependsOn:[],priority:'P0',kind:'engineering',title:id,acceptance:'Node test PASS',execution:{type:'node-test',file}});
+
+test('invalid local replies are preserved before validation and correction remains bounded',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'local-raw-')),keys=['PERSONA_NIGHT_CONTEXT_DIR','PERSONA_YANDEX_CACHE_DIR','PERSONA_CAROUSEL_VISION_MODEL','PERSONA_REFERENCE_OLLAMA_ENDPOINT','PERSONA_REFERENCE_OLLAMA_CONTEXT','PERSONA_REFERENCE_OLLAMA_TIMEOUT_MS'],prior=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ let calls=0;
+ const server=createServer((req,res)=>{if(req.method==='GET'){res.end(JSON.stringify(req.url==='/api/ps'?{models:[]}:{models:[{name:'test-local',size:1024}]}));return}const chunks=[];req.on('data',b=>chunks.push(b));req.on('end',()=>{const body=JSON.parse(Buffer.concat(chunks));assert.equal(body.format.type,'object');assert.equal(body.format.properties.draft.properties.slides.minItems,5);assert.equal(body.format.properties.nextActions.type,'array');calls++;res.end(JSON.stringify({done_reason:'stop',message:{content:'malformed reply '+calls}}))})});
+ await new Promise(done=>server.listen(0,'127.0.0.1',done));
+ try{
+  await mkdir(join(root,'contexts'));await writeFile(join(root,'contexts/carousel.json'),JSON.stringify({task:'Produce',sources:[],visualAssets:[]}));
+  Object.assign(process.env,{PERSONA_NIGHT_CONTEXT_DIR:join(root,'contexts'),PERSONA_YANDEX_CACHE_DIR:root,PERSONA_CAROUSEL_VISION_MODEL:'test-local',PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:'+server.address().port,PERSONA_REFERENCE_OLLAMA_CONTEXT:'1024',PERSONA_REFERENCE_OLLAMA_TIMEOUT_MS:'1000'});
+  const input=join(root,'board.json');await writeFile(input,JSON.stringify({schemaVersion:1,revision:0,tasks:[{...task('RAW','unused'),kind:'production',execution:{type:'local-draft',target:'carousel'}}]}));
+  await assert.rejects(executeLocalTest({input,id:'RAW',output:join(root,'out'),expectedRevision:0,timeoutMs:1000}),/Invalid local draft result/);
+  assert.equal(calls,2);
+  for(const n of [1,2]){const raw=JSON.parse(await readFile(join(root,'out',`response-${n}.json`),'utf8'));assert.equal(raw.response.message.content,'malformed reply '+n);assert.equal(raw.approved,false)}
+  assert.equal(JSON.parse(await readFile(input,'utf8')).tasks[0].status,'RUNNING','infrastructure failures require explicit recovery, not automatic retries');
+  await assert.rejects(readFile(join(root,'out/draft.json')),{code:'ENOENT'});
+ }finally{for(const k of keys)if(prior[k]===undefined)delete process.env[k];else process.env[k]=prior[k];server.closeAllConnections();await new Promise(done=>server.close(done));await rm(root,{recursive:true,force:true})}
+});
 test('saved incomplete carousel blocks the task while preserving technical completion and artifacts',async()=>{
  const root=await mkdtemp(join(tmpdir(),'local-draft-')),keys=['PERSONA_NIGHT_CONTEXT_DIR','PERSONA_YANDEX_CACHE_DIR','PERSONA_CAROUSEL_VISION_MODEL','PERSONA_REFERENCE_OLLAMA_ENDPOINT','PERSONA_REFERENCE_OLLAMA_CONTEXT','PERSONA_REFERENCE_OLLAMA_TIMEOUT_MS'],prior=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
  const server=createServer((req,res)=>{if(req.method==='GET'){res.end(JSON.stringify(req.url==='/api/ps'?{models:[]}:{models:[{name:'test-local',size:1024}]}));return}req.resume();req.on('end',()=>res.end(JSON.stringify({done_reason:'stop',message:{content:JSON.stringify({summary:'Недостаточно данных',findings:[],nextActions:[],draft:{slides:[]}})}})))});

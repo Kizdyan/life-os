@@ -14,7 +14,7 @@ import PersonaEditorialStudio from './PersonaEditorialStudio';
 import PersonaReferenceWorkflows from './PersonaReferenceWorkflows.tsx';
 import {generatePersonaDraftWithRealAi} from './personaScriptGeneration';
 import {
- EDITORIAL_KEY,createSeedEditorialCarousel,createResearchedEditorialPost,loadEditorialStore,saveEditorialPost,
+ EDITORIAL_KEY,createSeedEditorialCarousel,createResearchedEditorialPost,applyCreamEditorial,loadEditorialStore,saveEditorialPost,
  type EditorialPost
 } from './personaEditorialModel';
 import PersonaPreparationStudio from './PersonaPreparationStudio';
@@ -857,7 +857,7 @@ export default function PersonaFactory(){
      const id='editorial-research-'+Date.now()+'-'+Math.random().toString(36).slice(2,7);
      // The full research notes remain in the backed-up Reference Lab;
      // Editorial Desk stores a concise (500-char) production goal.
-     const post=createResearchedEditorialPost(id,title,angle.slice(0,500),aiDraft);
+     const post=applyCreamEditorial(createResearchedEditorialPost(id,title,angle.slice(0,500),aiDraft));
      saveEditorial(post);openEditorial(id);
     }catch(error){setEditorialError('Новый редакционный черновик не создан: '+String((error as Error).message||error))}
    }}
