@@ -11,9 +11,13 @@ export function importProductionHandoff(raw:unknown){
  // explanatory text at its character ceiling. Preserve the evidence, not a broken export.
  if(p.slides.some((s:Record<string,unknown>)=>typeof s.body==='string'&&s.body.trim().length>=110&&s.body.length<=120&&!/[.!?…][»”"')\]]?$/u.test(s.body.trim())))throw Error('Оборванное пояснение производителя: требуется законченная короткая фраза');
  const global=Array.isArray(p.sourceUrls)?p.sourceUrls:[];
- const slides=p.slides.map((v:Record<string,unknown>)=>({text:typeof v.text==='string'?v.text:[v.headline,v.body].filter(Boolean).join('\n\n'),
-  ...(typeof (v.visualDirection??v.assetRequirements)==='string'?{visualDirection:String(v.visualDirection??v.assetRequirements)}:{}),interpretation:v.interpretation===true,
-  sources:Array.isArray(v.sources)?v.sources:v.interpretation===true?[]:(Array.isArray(v.sourceUrls)?v.sourceUrls:global).map(url=>({title:String(url),url}))}));
+ const slides=p.slides.map((v:Record<string,unknown>)=>{
+  const sources=Array.isArray(v.sources)?v.sources:(Array.isArray(v.sourceUrls)?v.sourceUrls:global).map(url=>({title:String(url),url}));
+  // Never discard supplied evidence because an unconfirmed model labelled the
+  // whole slide as opinion. Mixed fact/opinion still requires source review.
+  return {text:typeof v.text==='string'?v.text:[v.headline,v.body].filter(Boolean).join('\n\n'),
+   ...(typeof (v.visualDirection??v.assetRequirements)==='string'?{visualDirection:String(v.visualDirection??v.assetRequirements)}:{}),interpretation:v.interpretation===true&&sources.length===0,sources};
+ });
  const packet={title:p.title??p.slides[0]?.headline??p.slides[0]?.text,angle:p.angle??x.draft.summary,caption:p.caption??'',slides} as ResearchPacket;
  const post=importFreshResearchCarousel('editorial-local-'+x.sha256.slice(0,32),JSON.stringify(packet),undefined,undefined,{allowEmptyCaption:true});
  post.research={...post.research!,provider:'local-worker',production:{id:x.id,sha256:x.sha256},...(typeof p.musicProposal==='string'&&p.musicProposal.length<=1200?{musicProposal:p.musicProposal}:{})};validatePost(post);return post;
