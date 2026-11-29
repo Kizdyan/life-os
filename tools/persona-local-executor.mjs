@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Explicit opt-in offline executor for a single allowlisted Node test task.
- * No shell, network, arbitrary commands, paid agents, merge or publishing.
+ * Explicit local executor for allowlisted tests, reference indexing and production.
+ * Autonomous research reads only free allowlisted editorial hosts.
+ * No arbitrary shell commands, paid fallback, merge or publishing.
  */
 import {spawnSync} from 'node:child_process';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';

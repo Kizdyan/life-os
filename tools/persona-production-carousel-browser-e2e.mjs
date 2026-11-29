@@ -11,6 +11,14 @@ const revision=process.env.PERSONA_PRODUCTION_REVISION||'v1';
 assert.ok(['v1','v2a','v2b','v3'].includes(revision));
 const draftId=revision==='v3'?'carousel-fridge-hum-v3':revision==='v1'?'carousel-fridge-hum':'carousel-fridge-hum-v2'+(revision==='v2b'?'-hook-b':'');
 await mkdir(out,{recursive:true});
+if(process.env.PERSONA_PRODUCTION_HANDOFF_ID){
+ const {localDraftProblems}=await import('./persona-reference-intelligence.mjs');
+ const producer=JSON.parse(await readFile(join(out,'../draft.json'),'utf8'));
+ const evidence=JSON.parse(await readFile(join(out,'../autonomous-context.json'),'utf8'));
+ const problems=localDraftProblems(producer.value,'carousel',evidence);
+ await writeFile(join(out,'source-copy-validation.json'),JSON.stringify({problems,authorApproved:false},null,2)+'\n');
+ assert.deepEqual(problems,[],'Producer copy requires source/typography correction before Canvas export');
+}
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
 const hash=b=>createHash('sha256').update(b).digest('hex');
 function unzip(buf){const files=[];let at=0;while(at+30<=buf.length&&buf.readUInt32LE(at)===0x04034b50){
@@ -66,7 +74,7 @@ if(process.env.PERSONA_PRODUCTION_HANDOFF_ID){
   page.on('response',response=>{if(!response.url().endsWith('/carousel-visual-review')||response.request().method()!=='POST')return;pendingReviews.push((async()=>{try{const opinion=await response.json();if(opinion.provider==='ollama-local'){opinions.push(opinion);await writeFile(join(out,'visual-review-'+opinion.index+'.json'),JSON.stringify(opinion,null,2)+'\n')}}catch{}})())});
   const critic=page.getByTestId('persona-carousel-visual-review');
   await critic.getByRole('button',{name:'Проверить оформление',exact:true}).click();
-  await page.waitForFunction(()=>{const s=document.querySelector('[data-testid="persona-carousel-visual-review"]');return s&&(/Проверено 5 из 5.*(?:Предложены правки|Требуется авторская оценка)/s.test(s.textContent)||Boolean(s.querySelector('[role="alert"]')))},null,{timeout:1800000});
+  await page.waitForFunction(()=>{const s=document.querySelector('[data-testid="persona-carousel-visual-review"]');return s&&(/Проверено 5 из 5.*(?:Предложены правки|Требуется авторская оценка)/s.test(s.textContent)||Boolean(s.querySelector('[role="alert"]')))},null,{timeout:2300000});
   await Promise.all(pendingReviews);
   const criticText=await critic.innerText();
   await writeFile(join(out,'visual-review-summary.json'),JSON.stringify({status:opinions.length===5?(opinions.some(o=>o.status==='REVISION_SUGGESTED')?'NEEDS_REVISION':'AUTHOR_REVIEW_REQUIRED'):'BLOCKED',slidesReviewed:opinions.length,approved:false,published:false,observations:criticText},null,2)+'\n');

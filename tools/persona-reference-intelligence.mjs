@@ -134,6 +134,10 @@ export function localDraftProblems(value,target,context={}){
   if(!assets.has(s.assetId))problems.push('ASSET_NOT_SELECTED');
  }
  if(new Set(p.slides.map(s=>s.assetId)).size!==5)problems.push('DUPLICATE_IMAGES');
+ // A reproduced source-conditioned translation error, not an artistic copy rewrite.
+ const sourceText=(context.sources??[]).map(s=>s.content??'').join(' '),publicCopy=[p.caption,...texts].join(' ');
+ if(/[А-Яа-яЁё][A-Za-z]|[A-Za-z][А-Яа-яЁё]/u.test(p.caption??''))problems.push('MIXED_CYRILLIC_GLYPHS');
+ if(/\bcelesta\b/i.test(sourceText)&&!/\bceltic\b/i.test(sourceText)&&/(?:^|[^а-яё])кельт[а-яё]*/iu.test(publicCopy))problems.push('SOURCE_TERM_MISMATCH: celesta — челеста; кельта не названа в источнике');
  if(context.input?.autonomous===true){
   const normalize=s=>String(s).normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim(),work=normalize(context.input.selectedTopic?.workTitle);
   if(!work||!normalize(texts[0]).includes(work))problems.push('WORK_CONTEXT_MISSING');
@@ -158,7 +162,10 @@ export function localCarouselSchema(context){
  // Transport ceilings are wider than editorial limits. The content validator, not
  // token masking at character 120, requests a shorter complete sentence.
  const draft={type:'object',additionalProperties:false,properties:{title:text(240),angle:text(700),caption:text(1200),musicProposal:text(1000),slides:{type:'array',minItems:5,maxItems:5,items:{type:'object',additionalProperties:false,properties:{headline:text(200),body:{type:'string',maxLength:400},sourceUrls:{type:'array',minItems:1,maxItems:4,items:urls.length?{type:'string',enum:urls}:{type:'string'}},assetId:assets.length?{type:'string',enum:assets}:{type:'string'},interpretation:{type:'boolean'}},required:['headline','body','sourceUrls','assetId','interpretation']}}},required:['title','angle','caption','musicProposal','slides']};
- if(context.input?.autonomous===true){draft.properties.grounding={type:'array',minItems:5,maxItems:5,items:{type:'object',additionalProperties:false,properties:{index:{type:'integer',minimum:1,maximum:5},sourceUrl:{type:'string',enum:urls},quote:text(100)},required:['index','sourceUrl','quote']}};draft.required.push('grounding')}
+ const fragmentCap=Math.max(1,Math.floor(120/Math.max(1,(context.sources??[]).length)));
+ const sourceFragments=(context.sources??[]).flatMap(s=>{const words=String(s.content??'').replace(/\s+/g,' ').trim().split(' '),last=Math.max(0,words.length-4),count=Math.min(fragmentCap,Math.max(1,Math.ceil(words.length/4)));return Array.from({length:count},(_,i)=>words.slice(count===1?0:Math.floor(i*last/(count-1)),(count===1?0:Math.floor(i*last/(count-1)))+4).join(' '))}).filter(q=>q.length>0&&q.length<=100);
+ const quoteOptions=[...new Set(sourceFragments)].slice(0,120);
+ if(context.input?.autonomous===true){draft.properties.grounding={type:'array',minItems:5,maxItems:5,items:{type:'object',additionalProperties:false,properties:{index:{type:'integer',minimum:1,maximum:5},sourceUrl:{type:'string',enum:urls},quote:quoteOptions.length?{type:'string',enum:quoteOptions}:text(100)},required:['index','sourceUrl','quote']}};draft.required.push('grounding')}
  return {type:'object',additionalProperties:false,properties:{summary:text(200),findings:{type:'array',maxItems:3,items:text(250)},nextActions:{type:'array',maxItems:3,items:text(250)},draft},required:['summary','findings','nextActions','draft']};
 }
 export async function generateLocalDraft(prompt,model,options){

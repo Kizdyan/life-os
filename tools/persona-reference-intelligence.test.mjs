@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:http';
-import {indexReferences,retrieveReferenceFrames,validateFrameFeatures,describeReferenceFrame,referenceProviderOptions,referenceMemoryGuard,generateLocalDraft,localDraftProblems,isolateLocalDraftContext} from './persona-reference-intelligence.mjs';
+import {indexReferences,retrieveReferenceFrames,validateFrameFeatures,describeReferenceFrame,referenceProviderOptions,referenceMemoryGuard,generateLocalDraft,localDraftProblems,isolateLocalDraftContext,localCarouselSchema} from './persona-reference-intelligence.mjs';
 import {FOLDERS} from './persona-yandex-library.mjs';
 const feature={dimension:'typography',status:'observed',observation:'Классическая типографика',application:'Крупный заголовок'};
 const opinion={features:[feature],tags:['типографика','заголовок']};
@@ -25,9 +25,13 @@ test('carousel readiness requires distinct sourced slides, delivered asset selec
  const context={sources:[{url:'https://source.test/a'}],visualAssets:[1,2,3,4,5].map(i=>({id:'fridge-'+i}))};
  const draft={title:'Конкретная история',angle:'Профессиональное наблюдение',caption:'Подпись',musicProposal:'Авторский тон, права требуют подтверждения',slides:Array.from({length:5},(_,i)=>({headline:'Факт '+i,body:'Новая деталь',sourceUrls:['https://source.test/a'],assetId:'fridge-'+(i+1)}))};
  assert.deepEqual(localDraftProblems({draft},'carousel',context),[]);
+ const mistranslated=structuredClone(draft);mistranslated.slides[0].body='Музыка написана на кельте.';
+ assert.ok(localDraftProblems({draft:mistranslated},'carousel',{...context,sources:[{url:'https://source.test/a',content:'I wrote pieces for celesta.'}]}).some(p=>p.startsWith('SOURCE_TERM_MISMATCH')));
+ assert.ok(!localDraftProblems({draft:mistranslated},'carousel',context).some(p=>p.startsWith('SOURCE_TERM_MISMATCH')),'No unsupported terminology claim without source evidence');
  assert.ok(localDraftProblems({draft:{...draft,slides:Array(5).fill(draft.slides[0])}},'carousel',context).includes('DUPLICATE_SLIDES'));
  assert.ok(localDraftProblems({draft:{...draft,caption:''}},'carousel',context).includes('CAPTION_MISSING'));
  const bad=structuredClone(draft);bad.slides[0].sourceUrls=['https://invented.test'];assert.ok(localDraftProblems({draft:bad},'carousel',context).includes('UNPROVIDED_SOURCE'));
+ assert.ok(localDraftProblems({draft:{...draft,caption:'Pежиссёр рассказал историю.'}},'carousel',context).includes('MIXED_CYRILLIC_GLYPHS'));
  const mixed=structuredClone(draft);mixed.slides[0].headline='Pежиссёр';assert.ok(localDraftProblems({draft:mixed},'carousel',context).includes('MIXED_CYRILLIC_GLYPHS'));
  assert.ok(localDraftProblems({draft:{...draft,caption:'SOURCE_PASS'}},'carousel',context).includes('PUBLIC_CAPTION_HAS_TECHNICAL_MARKERS'));
  const cut=structuredClone(draft);cut.slides[0].body='Бёруэлл рассматривал перкуссию, но она возвращала фильм в привычный жанр. Он выбрал протяжённые тона, которые не домин';
@@ -212,4 +216,11 @@ test('resource refusal does not consume reference inference attempts or change t
   assert.equal(calls,1);await assert.rejects(readFile(join(dir,'reference-evidence-v1.json')),{code:'ENOENT'});
   assert.equal((await indexReferences({cache,model:'vision',limit:1,describe:async()=>opinion,log:()=>{}})).analyzed,1);
  }finally{await rm(cache,{recursive:true,force:true})}
+});
+
+test('autonomous source anchors are selected from actual bounded source fragments, never invented ellipses',()=>{
+ const content='The composer wrote pieces for celesta and tuned percussion. The orchestra played a quiet melody.';
+ const schema=localCarouselSchema({input:{autonomous:true},sources:[{url:'https://theasc.com/articles/source',content}],visualAssets:[]});
+ const quotes=schema.properties.draft.properties.grounding.items.properties.quote.enum;
+ assert.ok(quotes.length>1&&quotes.length<=120);for(const q of quotes){assert.ok(content.includes(q));assert.ok(q.split(' ').length<=5)}
 });
