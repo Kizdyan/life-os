@@ -96,3 +96,33 @@ test('Windows state rename contention retries without losing the original result
 test('recovery refuses to rewrite a live job lease',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'night-live-')),input=join(dir,'board.json');const raw=JSON.stringify({schemaVersion:1,revision:0,tasks:[task('LIVE','RUNNING')]});await writeFile(input,raw);await writeFile(input+'.night-state.json',JSON.stringify({status:'RUNNING',pid:process.pid}));await assert.rejects(batch.recoverNightTasks({input}),/live job/);assert.equal(await readFile(input,'utf8'),raw);const lease=await readFile(input+'.night-state.json','utf8');await assert.rejects(batch.runNightBatch({input,output:join(dir,'other-output'),resourceProbe:async()=>good}),/live job/);assert.equal(await readFile(input+'.night-state.json','utf8'),lease);
 });
+
+test('dead process recovery archives its lease and records INTERRUPTED instead of stale RUNNING',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'night-dead-')),input=join(dir,'board.json');
+ await writeFile(input,JSON.stringify({schemaVersion:1,revision:0,tasks:[task('INTERRUPTED','RUNNING')]}));
+ const lease={kind:'EXISTING_LOCAL_BATCH_NIGHT',status:'RUNNING',pid:2147483646,runId:'retained-run',active:{taskId:'INTERRUPTED',directory:'saved-evidence'},publicationApproved:false};
+ await writeFile(input+'.night-state.json',JSON.stringify(lease));await batch.recoverNightTasks({input});
+ const state=JSON.parse(await readFile(input+'.night-state.json','utf8'));assert.equal(state.status,'INTERRUPTED');assert.equal(state.runId,lease.runId);assert.equal(state.active.directory,'saved-evidence');assert.equal(state.publicationApproved,false);
+ assert.deepEqual(JSON.parse(await readFile(state.previousStateArchive,'utf8')),lease);
+ assert.equal(JSON.parse(await readFile(input,'utf8')).tasks[0].status,'BLOCKED');
+});
+
+test('actual terminated batch resumes its stale locks without duplicate model work or losing evidence',async()=>{
+ const {spawn}=await import('node:child_process');const {once}=await import('node:events');
+ const dir=await mkdtemp(join(tmpdir(),'night-kill-')),input=join(dir,'board.json'),output=join(dir,'run');
+ await writeFile(input,JSON.stringify({schemaVersion:1,revision:0,tasks:[task('REAL-LOCAL-TEST')]}));
+ const code=`import {runNightBatch} from ${JSON.stringify(new URL('./persona-local-batch.mjs',import.meta.url).href)};let n=0;await runNightBatch({input:process.argv[1],output:process.argv[2],maxTasks:1,resourceProbe:()=>++n===1?${JSON.stringify(good)}:new Promise(()=>{})});`;
+ const child=spawn(process.execPath,['--input-type=module','-e',code,input,output],{windowsHide:true,stdio:'ignore'});const ended=once(child,'exit');
+ try{let lease;for(let i=0;i<100;i++){try{lease=JSON.parse(await readFile(input+'.night-state.json','utf8'))}catch{}if(lease?.status==='RUNNING')break;await new Promise(r=>setTimeout(r,20))}assert.equal(lease?.pid,child.pid);child.kill();await ended;
+ await batch.recoverNightTasks({input});const interrupted=JSON.parse(await readFile(input+'.night-state.json','utf8'));assert.equal(interrupted.status,'INTERRUPTED');assert.equal(interrupted.runId,lease.runId);
+ const result=await batch.runNightBatch({input,output,maxTasks:1,resourceProbe:async()=>good});assert.equal(result.status,'FINISHED');assert.equal(result.executed,1);assert.equal(JSON.parse(await readFile(input,'utf8')).tasks[0].status,'DONE');assert.equal(JSON.parse(await readFile(interrupted.previousStateArchive,'utf8')).pid,child.pid);
+ }finally{child.kill()}
+});
+
+test('same board cannot enter through another output while its first controller awaits resources',async()=>{
+ const {mkdir}=await import('node:fs/promises');const dir=await mkdtemp(join(tmpdir(),'night-race-')),input=join(dir,'board.json'),out=join(dir,'first');await mkdir(out);
+ await writeFile(input,JSON.stringify({schemaVersion:1,revision:0,tasks:[task('SINGLE')]}));await writeFile(join(out,'STOP'),JSON.stringify({kind:'persona-night-stop-v1',requested:true}));let entered,release;const waiting=new Promise(r=>entered=r),gate=new Promise(r=>release=r);
+ const first=batch.runNightBatch({input,output:out,maxTasks:1,resourceProbe:async()=>{entered();await gate;return good}});await waiting;
+ try{await assert.rejects(batch.runNightBatch({input,output:join(dir,'second'),resourceProbe:async()=>{throw Error('Duplicate controller entered')}}),/locked/)}finally{release();await first}
+ assert.equal(JSON.parse(await readFile(input,'utf8')).tasks[0].status,'READY');
+});

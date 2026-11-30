@@ -160,3 +160,13 @@ Plan (inline, no additional agents):
 - [ ] Existing handoff/Worker/Canvas accept only verified manifest assets and preserve provenance, with unit checks.
 - [ ] Run targeted regressions and the real resumed Persona production. Retain all prior outputs and actual critic decision; never force a pass.
 - [ ] Update this same journal with real results, remaining mission steps and launch commands.
+
+### Post-cutover actual results and remaining material boundary
+
+Scoped correction `0bb9040f-0d6b-4d51-8c80-82de6a2e3123-CAROUSEL-CORRECTION` (parent `3f58b0af-4be1-4e30-b028-11fe10ec2ae4-CAROUSEL-2026-11-30`) completed technically and preserved all checked public copy. Its coin photo still contradicts the charango slide. Actual local PNG critic correctly returns NEEDS_REVISION. This is a missing relevant asset, not permission to weaken the critic or rewrite content manually.
+
+Free source photography is now integrated behind PERSONA_CAROUSEL_FREE_IMAGES=1 in the existing provider/research/Worker/Canvas route (commit 5c6a39b). Persona derives the search query; Commons supplies metadata/CC0 or Public Domain photo bytes; Persona chooses from those actual candidates. Receipt-bound authenticated serving and SHA verification precede existing IndexedDB/Canvas. Export provenance explicitly says source-photograph / not-generated; rights and author approval remain unconfirmed. No paid generation, manual subject query, caption edit or image selection by Codex. Existing paid image provider consent guard remains intact.
+
+93 targeted server checks, 40 editor checks and web TypeScript PASS. Existing Worker updated only after no active production; PID 20092, Ollama 5800 unchanged. New real continuation PID 21108, run 7627dd23-192e-43c2-9864-678e3e87e632, correction 93e9b9e0-761e-4888-836e-5e419293ef3e-CAROUSEL-CORRECTION. Do not start duplicate inference. Its query/source results remain to be observed; no success claim yet.
+
+Kernel recovery follow-up: dead-owner RUNNING lease is archived byte-for-byte, canonical state becomes INTERRUPTED and unfinished tasks BLOCKED; new controller requires explicit continuation. A separate per-board lock closes the alternate-output admission race before the resource await. Actual disposable child was terminated after its lease appeared, recovered, then completed the existing local test once with original lease archive intact. This is technical interruption verification, not a content/artistic test. All 15 night-mode tests PASS.

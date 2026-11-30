@@ -37,10 +37,13 @@ async function assertNightLeaseAvailable(input){
 }
 export async function recoverNightTasks({input}){
  await assertNightLeaseAvailable(input);
+ let interrupted;
+ try{const raw=await readFile(resolve(input)+'.night-state.json','utf8'),lease=JSON.parse(raw);if(lease.status==='RUNNING'){const archive=resolve(input)+'.interrupted-'+randomUUID()+'.json';await writeFile(archive,raw,{flag:'wx'});interrupted={...lease,status:'INTERRUPTED',previousStateArchive:archive,recoveredAt:new Date().toISOString(),recoveryReason:'Recorded owner PID no longer exists; saved results retained, explicit continuation required'}}}catch(error){if(error.code!=='ENOENT')throw error}
  const board=JSON.parse(await readFile(input,'utf8'));dispatch(board,{maxConcurrent:1});let revision=board.revision??0;
  for(const task of board.tasks.filter(t=>t.status==='RUNNING')){
   const result=await updateBoard({input,id:task.id,to:'BLOCKED',expectedRevision:revision,note:'Interrupted execution retained for inspection; no automatic duplicate inference or side effects'});revision=result.revision;
  }
+ if(interrupted)await saveNight(resolve(input)+'.night-state.json',interrupted);
 }
 export async function saveNight(path,value,{renameFile=rename,sleep=ms=>new Promise(r=>setTimeout(r,ms))}={}){
  const temp=path+'.'+randomUUID()+'.tmp';try{await writeFile(temp,JSON.stringify(value,null,2)+'\n',{flag:'wx'});for(let attempt=0;;attempt++){try{await renameFile(temp,path);break}catch(error){if(!['EPERM','EACCES','EBUSY'].includes(error.code)||attempt>=5)throw error;await sleep([20,50,100,250,500][attempt])}}}finally{await unlink(temp).catch(()=>{})}
@@ -52,6 +55,7 @@ export async function runNightBatch({input,output,maxTasks=50,maxDurationMs=12*3
  const boardPath=resolve(input),out=resolve(output);await mkdir(out,{recursive:true});
  const lockPath=join(out,'.night.lock');let lock;const slotDeadline=Date.now()+waitForSlotMs;
  while(!lock){try{lock=await lockProductionSchedule(lockPath)}catch(error){if(!/Job locked by live or unknown owner/.test(error.message)||Date.now()>=slotDeadline)throw error;await new Promise(r=>setTimeout(r,Math.min(5000,slotDeadline-Date.now())))}}
+ let boardLock;try{boardLock=await lockProductionSchedule(boardPath+'.night.lock')}catch(error){await lock.close();await unlink(lockPath);throw error}
  const runId=randomUUID(),start=Date.now();
  const previousFeedback=process.env.PERSONA_EDITORIAL_FEEDBACK_FILE;if(feedbackFile)process.env.PERSONA_EDITORIAL_FEEDBACK_FILE=resolve(feedbackFile);
  const previousCheckpoint=process.env.PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR;
@@ -89,7 +93,7 @@ export async function runNightBatch({input,output,maxTasks=50,maxDurationMs=12*3
  }catch(error){
   if(error.code==='LIVE_JOB_LEASE')throw error;
   state.status='FAILED';state.error=String(error.message??'Local production failure').slice(0,1000);state.elapsedMs=Date.now()-start;if(heartbeat){clearInterval(heartbeat);heartbeat=null}try{await snapshot()}catch(checkpointError){await writeFile(boardPath+'.failed-'+runId+'.json',JSON.stringify({...state,checkpointError:checkpointError.message}),{flag:'wx'}).catch(()=>{})}throw error;
- }finally{if(feedbackFile){if(previousFeedback===undefined)delete process.env.PERSONA_EDITORIAL_FEEDBACK_FILE;else process.env.PERSONA_EDITORIAL_FEEDBACK_FILE=previousFeedback}if(resumeFrom){if(previousCheckpoint===undefined)delete process.env.PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR;else process.env.PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR=previousCheckpoint}if(heartbeat)clearInterval(heartbeat);await writing.catch(()=>{});await lock.close();await unlink(lockPath)}
+ }finally{if(feedbackFile){if(previousFeedback===undefined)delete process.env.PERSONA_EDITORIAL_FEEDBACK_FILE;else process.env.PERSONA_EDITORIAL_FEEDBACK_FILE=previousFeedback}if(resumeFrom){if(previousCheckpoint===undefined)delete process.env.PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR;else process.env.PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR=previousCheckpoint}if(heartbeat)clearInterval(heartbeat);await writing.catch(()=>{});await boardLock.close();await unlink(boardPath+'.night.lock');await lock.close();await unlink(lockPath)}
 }
 
 export async function runBatch({input,output,maxTasks=10}={}){
