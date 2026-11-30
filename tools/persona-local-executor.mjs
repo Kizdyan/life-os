@@ -12,6 +12,7 @@ import {pathToFileURL} from 'node:url';
 import {validateTaskBoard} from './persona-task-dispatcher.mjs';
 import {updateBoard} from './persona-task-journal.mjs';
 import {indexReferences,referenceProviderOptions,generateLocalDraft} from './persona-reference-intelligence.mjs';
+import {imageOnlyCorrectionIndices} from './persona-carousel-visual-review.mjs';
 import {generateAutonomousLocalCarousel} from './persona-carousel-research.mjs';
 
 const root=resolve(import.meta.dirname,'..');
@@ -56,7 +57,7 @@ async function exportExistingPersonaCanvas(directory,env){
    const rendered=await runLocalProcess(process.execPath,[join(root,'tools/persona-production-carousel-browser-e2e.mjs')],{cwd:root,encoding:'utf8',timeout:5400000,maxBuffer:4*1024*1024,windowsHide:true,
     env:{...env,PERSONA_PRODUCTION_VISUAL_REVIEW:'1',PERSONA_PRODUCTION_HANDOFF_ID:basename(directory),PERSONA_PRODUCTION_OUTPUT:join(directory,'export'),PERSONA_PREVIEW_URL:env.PERSONA_PUBLICATION_PREVIEW_URL}});
    await writeFile(join(directory,'canvas-export-log.json'),JSON.stringify({exitCode:rendered.status,error:rendered.error?.message??null,stdout:rendered.stdout,stderr:rendered.stderr},null,2),{flag:'wx'});
-   if(rendered.error||rendered.status!==0)throw Error('Persona Canvas export did not complete; text checkpoint preserved');
+   if(rendered.error||rendered.status!==0){const detail=rendered.error?.message||(rendered.stderr??'').match(/^(?:[A-Za-z]*Error(?: \[[^\]]+\])?): .+$/m)?.[0]||('exit '+rendered.status);throw Object.assign(Error('Persona Canvas export failed: '+detail.slice(0,400)+'; writer checkpoint retained'),{code:'PERSONA_CANVAS_EXPORT_FAILED'})}
 
 }
 /** One bounded feedback turn through the existing editor/renderer; never approves art. */
@@ -68,9 +69,9 @@ export async function finishAutonomousCarouselExport({directory,publicationDate,
   if(summary.slidesReviewed!==5||!['AUTHOR_REVIEW_REQUIRED','NEEDS_REVISION'].includes(summary.status)||summary.approved!==false||summary.published!==false)throw Error('Incomplete rendered-slide review; retain checkpoint');
   final={status:summary.status,productionExport:join(active,'export'),producerDirectory:active,correctionAttempts:round,approved:false,published:false};
   if(summary.status==='AUTHOR_REVIEW_REQUIRED'||round===1)break;
-  const remarks=[],assetIndices=[];let onlyAssetIssues=true;
-  for(let i=1;i<=5;i++){const opinion=JSON.parse(await readFile(join(active,'export/visual-review-'+i+'.json'),'utf8'));for(const issue of opinion.issues??[])if(issue.severity==='major'){remarks.push(('Слайд '+i+': '+issue.observation+' '+issue.change).slice(0,600));if(issue.dimension==='imageRelevance')assetIndices.push(i-1);else onlyAssetIssues=false}if(Object.values(opinion.scores??{}).some(v=>v<=2)&&!(opinion.issues??[]).some(v=>v.severity==='major')){remarks.push('Слайд '+i+': критик оценил визуальное соответствие не выше 2/5. Проверь изображение и его смысл по каталогу.');if(Object.entries(opinion.scores).filter(([,v])=>v<=2).every(([k])=>k==='imageRelevance'))assetIndices.push(i-1);else onlyAssetIssues=false}}
-  const visualOnly=onlyAssetIssues&&assetIndices.length>0;
+  const remarks=[],opinions=[];
+  for(let i=1;i<=5;i++){const opinion=JSON.parse(await readFile(join(active,'export/visual-review-'+i+'.json'),'utf8'));opinions.push(opinion);for(const issue of opinion.issues??[])if(issue.severity==='major')remarks.push(('Слайд '+i+': '+issue.observation+' '+issue.change).slice(0,600));if(Object.values(opinion.scores??{}).some(v=>v<=2)&&!(opinion.issues??[]).some(v=>v.severity==='major'))remarks.push('Слайд '+i+': критик оценил визуальное соответствие не выше 2/5. Проверь изображение и его смысл по каталогу.')}
+  const assetIndices=imageOnlyCorrectionIndices(opinions),visualOnly=assetIndices!==null;
 
   if(!remarks.length)throw Error('Visual revision has no actionable evidence');
   const source=active,raw=await readFile(join(source,'draft.json'),'utf8'),feedbackFile=join(source,'visual-editorial-feedback.json');

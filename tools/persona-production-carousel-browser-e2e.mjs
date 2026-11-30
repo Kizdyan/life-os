@@ -20,6 +20,23 @@ if(process.env.PERSONA_PRODUCTION_HANDOFF_ID){
  const problems=localDraftProblems(producer.value,'carousel',evidence);
  await writeFile(join(out,'source-copy-validation.json'),JSON.stringify({problems,authorApproved:false},null,2)+'\n');
  assert.deepEqual(problems,[],'Producer copy requires source/typography correction before Canvas export');
+ // A completed legacy image-only editor reply may contain unrelated text drift.
+ // Check its actual bound critic feedback before spending another Canvas/vision run.
+ try{
+  const checkpoint=JSON.parse(await readFile(join(out,'../writer-checkpoint.json'),'utf8'));
+  let feedback;try{feedback=JSON.parse(await readFile(join(checkpoint.directory,'visual-editorial-feedback.json'),'utf8'))}catch(error){if(error.code!=='ENOENT')throw error}
+  if(feedback){
+   const raw=await readFile(join(checkpoint.directory,'draft.json'),'utf8'),digest=createHash('sha256').update(raw).digest('hex');
+   assert.equal(checkpoint.sha256,digest);assert.equal(feedback.producerSha256,digest);
+   const ownReview=JSON.parse(await readFile(join(out,'../source-editorial-review.json'),'utf8'));
+   const bound=feedback.scope==='visual-assets'?JSON.stringify({remarks:feedback.remarks,scope:feedback.scope,assetIndices:feedback.assetIndices}):JSON.stringify(feedback.remarks);
+   if(ownReview.feedbackSha256===createHash('sha256').update(bound).digest('hex')){
+    const {assertImageOnlyCorrection}=await import('./persona-carousel-visual-review.mjs');const opinions=[];for(let i=1;i<=5;i++)opinions.push(JSON.parse(await readFile(join(checkpoint.directory,'export/visual-review-'+i+'.json'),'utf8')));
+    assertImageOnlyCorrection(producer.value,JSON.parse(raw).value,opinions);
+   }
+  }
+ }catch(error){if(error.code!=='ENOENT')throw error}
+
 }
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
 const hash=b=>createHash('sha256').update(b).digest('hex');

@@ -5,7 +5,7 @@ import {deflateSync} from 'node:zlib';
 import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {registerApprovedCreamReferences,retrieveApprovedCreamReferences} from './persona-reference-intelligence.mjs';
 import {FOLDERS} from './persona-yandex-library.mjs';
-import {normalizeVisualReviewRequest,validateVisualOpinion,reviewCarouselVisual,reviewCarouselVisualCached} from './persona-carousel-visual-review.mjs';
+import {normalizeVisualReviewRequest,validateVisualOpinion,reviewCarouselVisual,reviewCarouselVisualCached,imageOnlyCorrectionIndices,assertImageOnlyCorrection} from './persona-carousel-visual-review.mjs';
 // Actual structurally valid 1080x1350 grayscale PNG with deterministic pixels.
 function chunk(type,data){
  const name=Buffer.from(type),content=Buffer.concat([name,data]);
@@ -77,4 +77,9 @@ test('critic requests bounded opinion strings and preserves invalid raw replies 
 
 test('one malformed critic reply is repaired once with raw evidence retained',async()=>{
  let calls=0,raw=0;const result=await reviewCarouselVisual({request,model:'vision',onRawResponse:async()=>{raw++},fetchImpl:async(url,init)=>{if(url.endsWith('/show'))return {ok:true,json:async()=>({capabilities:['vision']})};calls++;if(calls===2)assert.match(JSON.parse(init.body).messages[0].content,/предыдущий ответ/iu);return {ok:true,json:async()=>({message:{content:calls===1?'broken JSON':JSON.stringify(opinion)}})}}});assert.equal(calls,2);assert.equal(raw,2);assert.equal(result.approved,false);
+});
+
+
+test('image-only criticism freezes checked public copy while allowing asset selection',()=>{
+ const opinions=[{...opinion,scores:{...opinion.scores,imageRelevance:2},issues:[{dimension:'imageRelevance',severity:'major',observation:'Wrong instrument',change:'Choose a relevant illustration'}]}],parent={draft:{title:'Original',caption:'Checked caption',slides:[{headline:'Original heading',body:'Checked fact',assetId:'one',sourceUrls:['https://source.test']}]}};assert.deepEqual(imageOnlyCorrectionIndices(opinions),[0]);const corrected=structuredClone(parent);corrected.draft.slides[0].assetId='two';assert.doesNotThrow(()=>assertImageOnlyCorrection(corrected,parent,opinions));corrected.draft.caption='Unrequested rewrite';assert.throws(()=>assertImageOnlyCorrection(corrected,parent,opinions),/PUBLIC_COPY_CHANGED_OUTSIDE_VISUAL_SCOPE/);assert.equal(imageOnlyCorrectionIndices([{...opinions[0],scores:{...opinions[0].scores,readability:2}}]),null,'mixed substantive criticism must retain the broader editorial route');
 });

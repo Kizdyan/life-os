@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {readFile,writeFile} from 'node:fs/promises';
 import {pickVision} from './persona-yandex-start.mjs';
 import {retrieveReferenceFrames,retrieveApprovedCreamReferences,validateLocalInferenceProfile,probeReferenceHeadroom,boundedLocalRequest} from './persona-reference-intelligence.mjs';
@@ -23,6 +24,15 @@ export function validateVisualOpinion(raw){
  !Array.isArray(raw.issues)||raw.issues.length>5||raw.issues.some(i=>!i||!dimensions.includes(i.dimension)||!['major','minor'].includes(i.severity)||!bounded(i.observation,240)||!bounded(i.change,240))||
  !bounded(raw.summary,400))throw Error('invalid_visual_opinion');
  return {scores:Object.fromEntries(dimensions.map(k=>[k,raw.scores[k]])),issues:raw.issues.map(i=>({dimension:i.dimension,severity:i.severity,observation:i.observation.trim(),change:i.change.trim()})),summary:raw.summary.trim()};
+}
+/** A narrow correction cannot silently turn into a rewrite of checked public copy. */
+export function imageOnlyCorrectionIndices(opinions){
+ const indices=[];for(const [i,opinion] of opinions.entries()){const major=(opinion.issues??[]).filter(issue=>issue.severity==='major'),low=Object.entries(opinion.scores??{}).filter(([,score])=>score<=2);if(major.some(issue=>issue.dimension!=='imageRelevance')||low.some(([key])=>key!=='imageRelevance'))return null;if(major.length||low.length)indices.push(i)}return indices.length?indices:null;
+}
+export function assertImageOnlyCorrection(report,parent,opinions){
+ if(!imageOnlyCorrectionIndices(opinions))return;
+ const copy=value=>({...value.draft,slides:value.draft.slides.map(({assetId,...slide})=>slide)});
+ if(!isDeepStrictEqual(copy(report),copy(parent)))throw Error('PUBLIC_COPY_CHANGED_OUTSIDE_VISUAL_SCOPE: image-only correction must preserve checked text, caption and citations');
 }
 export async function reviewCarouselVisual({request,model,referenceCache,fetchImpl=fetch,localInference,signal,onRawResponse}={}){
  signal?.throwIfAborted();
