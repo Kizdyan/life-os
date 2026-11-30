@@ -79,3 +79,20 @@ test('busy production slot wait is bounded and never modifies a queued task',asy
  const {lockProductionSchedule}=await import('./persona_orchestrator.mjs'),{mkdir,unlink}=await import('node:fs/promises'),dir=await mkdtemp(join(tmpdir(),'night-slot-')),input=join(dir,'board.json'),output=join(dir,'run');await mkdir(output);const raw=JSON.stringify({schemaVersion:1,revision:0,tasks:[task('WAIT')]});await writeFile(input,raw);const lockFile=join(output,'.night.lock'),handle=await lockProductionSchedule(lockFile);
  try{const start=Date.now();await assert.rejects(batch.runNightBatch({input,output,maxTasks:1,waitForSlotMs:50,resourceProbe:async()=>{throw Error('Must not start while busy')}}),/locked/);assert.ok(Date.now()-start>=40);assert.equal(await readFile(input,'utf8'),raw)}finally{await handle.close();await unlink(lockFile)}
 });
+
+
+test('job state is retained per board when sequential jobs share the export root',async()=>{
+ const {mkdir}=await import('node:fs/promises'),dir=await mkdtemp(join(tmpdir(),'night-isolated-')),out=join(dir,'shared');
+ const states=[];for(const name of ['first','second']){const folder=join(dir,name);await mkdir(folder);const input=join(folder,'board.json');await writeFile(input,JSON.stringify({schemaVersion:1,revision:0,tasks:[task(name)]}));states.push(await batch.runNightBatch({input,output:out,maxTasks:1,resourceProbe:async()=>good}));const saved=JSON.parse(await readFile(input+'.night-state.json','utf8'));assert.equal(saved.runId,states.at(-1).runId);assert.equal(saved.status,'FINISHED')}
+ assert.notEqual(states[0].runId,states[1].runId);assert.equal(JSON.parse(await readFile(join(dir,'first/board.json.night-state.json'),'utf8')).runId,states[0].runId);
+});
+
+test('Windows state rename contention retries without losing the original result',async()=>{
+ const {rename}=await import('node:fs/promises'),dir=await mkdtemp(join(tmpdir(),'night-atomic-')),file=join(dir,'state.json');let attempts=0;
+ await batch.saveNight(file,{status:'FAILED',error:'Original editor rejection'},{sleep:async()=>{},renameFile:async(...args)=>{attempts++;if(attempts<3)throw Object.assign(Error('Windows reader busy'),{code:'EPERM'});return rename(...args)}});assert.equal(attempts,3);assert.equal(JSON.parse(await readFile(file,'utf8')).error,'Original editor rejection');
+});
+
+
+test('recovery refuses to rewrite a live job lease',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'night-live-')),input=join(dir,'board.json');const raw=JSON.stringify({schemaVersion:1,revision:0,tasks:[task('LIVE','RUNNING')]});await writeFile(input,raw);await writeFile(input+'.night-state.json',JSON.stringify({status:'RUNNING',pid:process.pid}));await assert.rejects(batch.recoverNightTasks({input}),/live job/);assert.equal(await readFile(input,'utf8'),raw);const lease=await readFile(input+'.night-state.json','utf8');await assert.rejects(batch.runNightBatch({input,output:join(dir,'other-output'),resourceProbe:async()=>good}),/live job/);assert.equal(await readFile(input+'.night-state.json','utf8'),lease);
+});

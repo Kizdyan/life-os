@@ -33,3 +33,12 @@ Verified pending drafts are excluded from duplicate topic/source selection, sepa
 The author must still approve facts, caption, images and music rights. Missing sources, invalid copy, insufficient resources or incomplete QA remain visible blockers. A prepared queue or green unit tests do not prove artistic acceptance or a completed second real publication.
 
 Mixed-script proper names have one deterministic repair: only visually confusable letters are replaced, only if the complete capitalized Latin name occurs verbatim in the supplied source. Raw model responses and original checkpoint bytes remain unchanged; repairs are recorded separately. A technically complete checkpoint blocked solely by this glyph defect may continue after all copy gates pass. Unknown words, other blockers and tampered receipts remain rejected. This does not grant source or author approval.
+
+
+## Production kernel recovery (November 30)
+
+Authoritative heartbeat/status lives beside each board at `<board>.night-state.json`. The shared `night-state.json` remains a compatibility mirror, not the job database. Transient Windows rename contention has bounded retries; a failed mirror cannot overwrite the original executor error. Recovery refuses a live lease.
+
+The unchanged Canvas renderer runs as an asynchronous bounded child, so the controller heartbeat can continue. `producer-receipt.json` proves only writer completion (READY_FOR_RENDER). Final technical PASS/FAIL is recorded in `execution.json` after export/QA; an interrupted renderer leaves the writer checkpoint recoverable. Update the existing Worker before using this protocol; preflight refuses an older Worker before inference.
+
+Source-edit grammar binds each patch to the exact original field and available non-duplicating image IDs. Up to eight patches are permitted; unchanged patches are rejected. This does not replace source review or author approval. See the dated section in `persona-local-recovery-2026-11-28.md` for the current runtime and uncompleted acceptance steps.

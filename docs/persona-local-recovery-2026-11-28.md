@@ -97,3 +97,36 @@ Before real opt-in inference, the same module now queries local installed-model 
 - Hardware temperatures are unavailable through the inspected interface. No thermal PASS is inferred.
 
 See [night commands](persona-local-night-mode.md), [runtime contract](persona-unified-runtime.md), [current editorial style](persona-approved-editorial-style-2026-11-27.md), and [delivery incident](persona-delivery-incident-2026-11-27.md).
+
+
+## 2026-11-30 — production recovery checkpoint (MASTER MISSION)
+
+Canonical progress log: this file. Continue PR #233 / `feat/persona-local-recovery-20261128`; do not restart the installed model or recreate the studio. Prior runtime checkpoint `e37102a` passed all ten CI workflows. The new kernel changes below require their own CI and real-runtime cutover; tests alone are not production acceptance.
+
+| Audit defect | Evidence / disposition |
+| --- | --- |
+| Shared job state | Confirmed: both dates used the same `run/night-state.json`. New authoritative state is `<board path>.night-state.json`; shared file is a compatibility mirror only. Independent-board regression passes. Global inference lock remains shared intentionally. |
+| Stale RUNNING | Confirmed on failed November continuation. Controlled executor failures now save the original error and mark only their own task BLOCKED. Recovery refuses a live PID lease. Abrupt process death still needs verified checkpoint continuation. |
+| Blocking child / frozen heartbeat | Confirmed in the actual old Canvas run. Existing renderer/test children now use bounded async spawn with output and time limits. Event-loop, timeout and output regressions pass; no replacement renderer introduced. |
+| Premature technical PASS | Confirmed in old producer receipts. New `producer-receipt.json` is READY_FOR_RENDER, not PASS; final `execution.json` is withheld until export/QA finishes. Failure preserves the writer receipt and records FAIL. Worker advertises receipt compatibility before any model work. |
+| Structured replies | Critic length constraints now match validation and raw replies are saved before validation. Actual corrected critic requests pass. New source-edit schema binds field paths to exact original values and restricts image choices to available, non-duplicating IDs. No-op edits fail closed. |
+| Output budget | Source edits are bounded to eight patches / 2200 tokens instead of repeatedly reproducing a whole carousel. Original source, copy and art gates remain enabled. Real validation of this latest schema is pending the next unfinished correction. |
+| Intermediate recovery | Completed writer, source-review and exact-PNG critic checkpoints have been reused on real jobs. A failed editor must not reuse its parent's completed-review marker. Source-bound mixed-script proper-name repair preserves original bytes and cannot guess unsupported spelling. |
+| Canvas opening/export | Desk import now opens the selected production item directly. Two actual five-slide exports passed mobile preview/PNG hash checks. New writer-receipt protocol still needs runtime cutover after the current legacy process finishes. |
+| Technical vs creative readiness | Source approval and publication remain author-only. Major real-PNG criticism triggers one editor correction; remaining defects block. No artistic or publication approval is granted by tests or model scores. |
+
+### Actual materials and current work
+
+Private root: `G:/Persona-Local-Intelligence/production/20261130-autonomous/run/`.
+
+- November 30: `f0af2c4b-d6bd-4eae-8777-d08b3b70b9d7-CAROUSEL-2026-11-30/export/` contains Persona's five PNGs, contact sheet, caption, sources/provenance, music proposal and ZIP. Browser QA passed; all five real-PNG critic opinions exist. Status NEEDS_REVISION: the charango slide selected a piano photo.
+- Its automatic correction `bf9bf11c-69f5-4275-abed-2615454781ac-CAROUSEL-CORRECTION` retained two actual model replies, but both were rejected for mismatched original fields. A Windows shared-state rename error masked the final failure. Do not regenerate the completed writer or five critic opinions. Resume the verified November producer after the kernel cutover.
+- December 1: `34153dde-9651-41de-8a4a-a2790c1a3a9d-CAROUSEL-2026-12-01` resumed its actual completed writing after the exact source-bound `Кeanu` glyph repair. Persona completed source editing and another five-PNG Canvas export. Its sequential real-PNG review is still running under PID 20132; do not duplicate or interrupt it. A completed second production cycle is not yet claimed.
+- Images are selected from existing provenance-backed illustrations, not newly generated. Original ten author references remain immutable. Music is a proposal with rights unconfirmed; no copyrighted audio is attached and nothing is published.
+
+### Next permitted sequence
+
+1. Let the active December review finish; preserve its final state and artifacts.
+2. When no browser export is active, update the existing Worker to support producer receipts (no Ollama/Hermes restart), then resume the verified November producer with the corrected source-edit schema. Reuse its saved PNG opinions.
+3. Verify real export completion, heartbeat, interruption recovery and independent per-job state on the new kernel. Only then accept Stage 1 and require two actual completed cycles for Stage 2.
+4. Continue the existing queue toward a five-workday reserve, then AI Capacity / Hermes qualification and the remaining mission stages in order. Do not treat these future steps as implemented. Cloud application subscriptions are not API authorization. No paid API, main changes, author approval, publication or shutdown is authorized by this checkpoint.

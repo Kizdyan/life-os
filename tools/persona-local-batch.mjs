@@ -32,13 +32,19 @@ async function probeNightResources(output){
  }
  return {availableRamBytes:freemem(),systemDiskFreeBytes:await disk(process.platform==='win32'?(process.env.SystemDrive??'C:')+'/':'/'),workingDiskFreeBytes:await disk(output),loadedHeavyModels:heavy};
 }
+async function assertNightLeaseAvailable(input){
+ try{const lease=JSON.parse(await readFile(resolve(input)+'.night-state.json','utf8'));if(lease.status==='RUNNING'){if(!Number.isSafeInteger(lease.pid)||lease.pid<=0)throw Object.assign(Error('Unverifiable live job lease'),{code:'LIVE_JOB_LEASE'});let live=true;try{process.kill(lease.pid,0)}catch(error){if(error.code==='ESRCH')live=false;else if(error.code!=='EPERM')throw error}if(live)throw Object.assign(Error('Refusing recovery of a live job; preserve its state'),{code:'LIVE_JOB_LEASE'})}}catch(error){if(error.code!=='ENOENT')throw error}
+}
 export async function recoverNightTasks({input}){
+ await assertNightLeaseAvailable(input);
  const board=JSON.parse(await readFile(input,'utf8'));dispatch(board,{maxConcurrent:1});let revision=board.revision??0;
  for(const task of board.tasks.filter(t=>t.status==='RUNNING')){
   const result=await updateBoard({input,id:task.id,to:'BLOCKED',expectedRevision:revision,note:'Interrupted execution retained for inspection; no automatic duplicate inference or side effects'});revision=result.revision;
  }
 }
-async function saveNight(path,value){const temp=path+'.'+randomUUID()+'.tmp';try{await writeFile(temp,JSON.stringify(value,null,2)+'\n',{flag:'wx'});await rename(temp,path)}finally{await unlink(temp).catch(()=>{})}}
+export async function saveNight(path,value,{renameFile=rename,sleep=ms=>new Promise(r=>setTimeout(r,ms))}={}){
+ const temp=path+'.'+randomUUID()+'.tmp';try{await writeFile(temp,JSON.stringify(value,null,2)+'\n',{flag:'wx'});for(let attempt=0;;attempt++){try{await renameFile(temp,path);break}catch(error){if(!['EPERM','EACCES','EBUSY'].includes(error.code)||attempt>=5)throw error;await sleep([20,50,100,250,500][attempt])}}}finally{await unlink(temp).catch(()=>{})}
+}
 export async function runNightBatch({input,output,maxTasks=50,maxDurationMs=12*3600000,resourceProbe=probeNightResources,resumeFrom,waitForSlotMs=0,feedbackFile}={}){
  if(!Number.isInteger(waitForSlotMs)||waitForSlotMs<0||waitForSlotMs>14400000)throw Error('Invalid bounded production-slot wait');
  if(resumeFrom&&maxTasks!==1)throw Error('Checkpoint resume requires exactly one task');
@@ -50,10 +56,12 @@ export async function runNightBatch({input,output,maxTasks=50,maxDurationMs=12*3
  const previousFeedback=process.env.PERSONA_EDITORIAL_FEEDBACK_FILE;if(feedbackFile)process.env.PERSONA_EDITORIAL_FEEDBACK_FILE=resolve(feedbackFile);
  const previousCheckpoint=process.env.PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR;
  if(resumeFrom)process.env.PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR=resolve(resumeFrom);
- const state={schemaVersion:1,kind:'EXISTING_LOCAL_BATCH_NIGHT',runId,pid:process.pid,startedAt:new Date().toISOString(),status:'RUNNING',executed:0,results:[],publicationApproved:false,mergeApproved:false};
+ const canonicalStateFile=boardPath+'.night-state.json';
+ const state={schemaVersion:1,kind:'EXISTING_LOCAL_BATCH_NIGHT',canonicalStateFile,boardPath,runId,pid:process.pid,startedAt:new Date().toISOString(),status:'RUNNING',executed:0,results:[],publicationApproved:false,mergeApproved:false};
  let heartbeat=null,writing=Promise.resolve();
- const snapshot=()=>{writing=writing.then(()=>saveNight(join(out,'night-state.json'),{...state,heartbeatAt:new Date().toISOString()}));return writing};
+ const snapshot=()=>{const save=async()=>{const value={...state,heartbeatAt:new Date().toISOString()};await saveNight(canonicalStateFile,value);try{await saveNight(join(out,'night-state.json'),value)}catch(error){state.compatibilityMirrorError=error.message}};writing=writing.then(save,save);return writing};
  try{
+  await assertNightLeaseAvailable(boardPath);
   const sample=await resourceProbe(out),guard=nightResourceGuard(sample);state.resources=sample;
   if(guard.status!=='PASS'){state.status='RESOURCE_BLOCKED';state.reasons=guard.reasons;await snapshot();return state}
   await recoverNightTasks({input:boardPath});
@@ -71,14 +79,16 @@ export async function runNightBatch({input,output,maxTasks=50,maxDurationMs=12*3
    const attempts=(board.history??[]).filter(h=>h.taskId===task.id&&h.to==='RUNNING').length;
    if(attempts>=2&&!resumeFrom){await updateBoard({input:boardPath,id:task.id,to:'BLOCKED',expectedRevision:revision,note:'Two-attempt ceiling reached; explicit inspection required'});continue}
    if(task.status==='QUEUED')revision=(await updateBoard({input:boardPath,id:task.id,to:'READY',expectedRevision:revision})).revision;
-   const result=await executeLocalTest({input:boardPath,id:task.id,output:join(out,runId+'-'+task.id),expectedRevision:revision,timeoutMs:Math.min(task.execution?.type==='local-draft'?3600000:task.execution?.type==='reference-index'?1800000:120000,Math.max(1000,maxDurationMs-(Date.now()-start)))});
+   const taskOutput=join(out,runId+'-'+task.id);state.active={taskId:task.id,directory:taskOutput};await snapshot();
+   const result=await executeLocalTest({input:boardPath,id:task.id,output:taskOutput,expectedRevision:revision,timeoutMs:Math.min(task.execution?.type==='local-draft'?3600000:task.execution?.type==='reference-index'?1800000:120000,Math.max(1000,maxDurationMs-(Date.now()-start)))});
    state.executed++;state.results.push({id:task.id,status:result.status});await snapshot();
   }
   if(state.status==='RUNNING')state.status='FINISHED';state.elapsedMs=Date.now()-start;await snapshot();
   await writeFile(join(out,'morning-'+runId+'.md'),'# Local night run\n\n'+state.status+'\n\n'+state.results.map(r=>'- '+r.id+': '+r.status).join('\n')+'\n\nTechnical execution only. No author approval or publication.\n',{flag:'wx'});
   return state;
  }catch(error){
-  state.status='FAILED';state.error=String(error.message??'Local production failure').slice(0,1000);state.elapsedMs=Date.now()-start;await snapshot();throw error;
+  if(error.code==='LIVE_JOB_LEASE')throw error;
+  state.status='FAILED';state.error=String(error.message??'Local production failure').slice(0,1000);state.elapsedMs=Date.now()-start;if(heartbeat){clearInterval(heartbeat);heartbeat=null}try{await snapshot()}catch(checkpointError){await writeFile(boardPath+'.failed-'+runId+'.json',JSON.stringify({...state,checkpointError:checkpointError.message}),{flag:'wx'}).catch(()=>{})}throw error;
  }finally{if(feedbackFile){if(previousFeedback===undefined)delete process.env.PERSONA_EDITORIAL_FEEDBACK_FILE;else process.env.PERSONA_EDITORIAL_FEEDBACK_FILE=previousFeedback}if(resumeFrom){if(previousCheckpoint===undefined)delete process.env.PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR;else process.env.PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR=previousCheckpoint}if(heartbeat)clearInterval(heartbeat);await writing.catch(()=>{});await lock.close();await unlink(lockPath)}
 }
 

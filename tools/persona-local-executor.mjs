@@ -4,7 +4,7 @@
  * Autonomous research reads only free allowlisted editorial hosts.
  * No arbitrary shell commands, paid fallback, merge or publishing.
  */
-import {spawnSync} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {resolve,join,relative,isAbsolute,basename,dirname} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
@@ -15,6 +15,17 @@ import {indexReferences,referenceProviderOptions,generateLocalDraft} from './per
 import {generateAutonomousLocalCarousel} from './persona-carousel-research.mjs';
 
 const root=resolve(import.meta.dirname,'..');
+/** Bounded child execution that keeps the controller heartbeat responsive. */
+export async function runLocalProcess(file,args,{timeout=120000,maxBuffer=4*1024*1024,...options}={}){
+ if(!Number.isInteger(timeout)||timeout<1||timeout>4*3600000||!Number.isInteger(maxBuffer)||maxBuffer<1||maxBuffer>16*1024*1024)throw Error('Invalid child process limits');
+ return new Promise(resolveResult=>{
+  const child=spawn(file,args,{...options,shell:false,windowsHide:true,stdio:['ignore','pipe','pipe']}),out=[],err=[];let bytes=0,error=null,settled=false,timer,killTimer;
+  const finish=(status,signal)=>{if(settled)return;settled=true;clearTimeout(timer);clearTimeout(killTimer);resolveResult({status,signal,error,stdout:Buffer.concat(out).toString('utf8'),stderr:Buffer.concat(err).toString('utf8')})};
+  const stop=code=>{if(error)return;error=Object.assign(Error(code==='ETIMEDOUT'?'Child process deadline exceeded':'Child process output limit exceeded'),{code});if(process.platform==='win32'&&child.pid){const killer=spawn('taskkill.exe',['/pid',String(child.pid),'/T','/F'],{shell:false,windowsHide:true,stdio:'ignore'});killer.once('error',()=>child.kill());killer.once('close',code=>{if(code!==0)child.kill()})}else child.kill();killTimer=setTimeout(()=>{child.kill();finish(null,null)},2000)};
+  const collect=(target,chunk)=>{const room=Math.max(0,maxBuffer-bytes);target.push(chunk.subarray(0,room));bytes+=Math.min(room,chunk.length);if(chunk.length>room)stop('ENOBUFS')};
+  child.stdout.on('data',chunk=>collect(out,chunk));child.stderr.on('data',chunk=>collect(err,chunk));child.once('error',e=>{error=e;finish(null,null)});child.once('close',finish);timer=setTimeout(()=>stop('ETIMEDOUT'),timeout);
+ });
+}
 const allowlist=new Set([
  'tools/persona-task-operations.test.mjs',
  'tools/persona-orchestration-e2e.test.mjs',
@@ -38,11 +49,11 @@ export async function preflightProductionReview(previewUrl,fetchImpl=fetch){
  const base=url.origin+'/persona-worker',health=await fetchImpl(base+'/health',{signal:AbortSignal.timeout(5000)});
  if(!health.ok)throw Error('Persona review Worker unavailable');const h=await health.json();if(h.service!=='persona-media-worker'||!h.token)throw Error('Persona review Worker identity unavailable');
  const response=await fetchImpl(base+'/editorial-production',{headers:{'X-Persona-Worker-Token':h.token},signal:AbortSignal.timeout(5000)});
- if(!response.ok)throw Error('Persona production handoff unavailable');const inbox=await response.json();if(inbox.version!==1||inbox.status!=='READ_ONLY'||!Array.isArray(inbox.items))throw Error('Persona production handoff not configured');
+ if(!response.ok)throw Error('Persona production handoff unavailable');const inbox=await response.json();if(inbox.version!==1||inbox.status!=='READ_ONLY'||!Array.isArray(inbox.items))throw Error('Persona production handoff not configured');if(inbox.capabilities?.producerReceipts!==true)throw Error('Persona Worker must support producer receipts before production');
  return {status:'PASS',workerAvailable:true,handoffConfigured:true};
 }
 async function exportExistingPersonaCanvas(directory,env){
-   const rendered=spawnSync(process.execPath,[join(root,'tools/persona-production-carousel-browser-e2e.mjs')],{cwd:root,encoding:'utf8',timeout:5400000,maxBuffer:4*1024*1024,windowsHide:true,
+   const rendered=await runLocalProcess(process.execPath,[join(root,'tools/persona-production-carousel-browser-e2e.mjs')],{cwd:root,encoding:'utf8',timeout:5400000,maxBuffer:4*1024*1024,windowsHide:true,
     env:{...env,PERSONA_PRODUCTION_VISUAL_REVIEW:'1',PERSONA_PRODUCTION_HANDOFF_ID:basename(directory),PERSONA_PRODUCTION_OUTPUT:join(directory,'export'),PERSONA_PREVIEW_URL:env.PERSONA_PUBLICATION_PREVIEW_URL}});
    await writeFile(join(directory,'canvas-export-log.json'),JSON.stringify({exitCode:rendered.status,error:rendered.error?.message??null,stdout:rendered.stdout,stderr:rendered.stderr},null,2),{flag:'wx'});
    if(rendered.error||rendered.status!==0)throw Error('Persona Canvas export did not complete; text checkpoint preserved');
@@ -67,11 +78,12 @@ export async function finishAutonomousCarouselExport({directory,publicationDate,
   if(report.readiness?.content==='BLOCKED')throw Error('Editorial correction remains content-blocked; checkpoint retained');
   const text=JSON.stringify({status:'UNCONFIRMED_LOCAL_DRAFT',target:'carousel',value:report,approved:false,published:false},null,2);
   await writeFile(join(active,'draft.json'),text,{flag:'wx'});
-  await writeFile(join(active,'execution.json'),JSON.stringify({kind:'LOCAL_UNCONFIRMED_DRAFT',status:'PASS',taskId,stdout:JSON.stringify(report),artifacts:[{path:'draft.json',sha256:createHash('sha256').update(text).digest('hex')}],qualityApproved:false},null,2),{flag:'wx'});
+  await writeFile(join(active,'producer-receipt.json'),JSON.stringify({kind:'LOCAL_UNCONFIRMED_DRAFT',status:'READY_FOR_RENDER',technicalStatus:'WRITER_COMPLETED',approved:false,published:false,taskId,stdout:JSON.stringify(report),artifacts:[{path:'draft.json',sha256:createHash('sha256').update(text).digest('hex')}],qualityApproved:false},null,2),{flag:'wx'});
  }
+ if(active!==directory){const receipt=JSON.parse(await readFile(join(active,'producer-receipt.json'),'utf8'));await writeFile(join(active,'execution.json'),JSON.stringify({...receipt,status:'PASS',technicalStatus:'COMPLETED',visualStatus:final.status,productionExport:final.productionExport,finishedAt:new Date().toISOString()},null,2),{flag:'wx'})}
  await writeFile(join(directory,'production-result.json'),JSON.stringify(final,null,2),{flag:'wx'});return final;
 }
-export async function executeLocalTest({input,id,output,expectedRevision,timeoutMs=120000,resumeCheckpoint,revisionNotes}={}){
+export async function executeLocalTest({input,id,output,expectedRevision,timeoutMs=120000,resumeCheckpoint,revisionNotes,produceDraft=generateAutonomousLocalCarousel,productionExport=finishAutonomousCarouselExport}={}){
  if(!Number.isInteger(expectedRevision)||expectedRevision<0)throw Error('Expected board revision required');
  if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>3600000)throw Error('Invalid timeout');
  const file=resolve(input),dir=resolve(output);
@@ -107,12 +119,12 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
     const callbacks={
      onRawResponse:async response=>{await writeFile(join(dir,'response-'+response.round+'.json'),JSON.stringify(response,null,2),{flag:'wx'})},
      onCheckpoint:async checkpoint=>{await writeFile(join(dir,'generation-'+checkpoint.round+'.json'),JSON.stringify(checkpoint,null,2),{flag:'wx'})}};
-    report=autonomous?await generateAutonomousLocalCarousel({publicationDate:JSON.parse(context).publicationDate,timeoutMs,env:process.env,...callbacks,resumeCheckpoint,revisionNotes,onEvidence:async(name,value)=>{await writeFile(join(dir,name+'.json'),JSON.stringify(value,null,2),{flag:'wx'})}}):await generateLocalDraft(context,model,{...localInference,target:task.execution.target,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs),totalBudgetMs:timeoutMs,resumeCheckpoint,revisionNotes,...callbacks});
+    report=autonomous?await produceDraft({publicationDate:JSON.parse(context).publicationDate,timeoutMs,env:process.env,...callbacks,resumeCheckpoint,revisionNotes,onEvidence:async(name,value)=>{await writeFile(join(dir,name+'.json'),JSON.stringify(value,null,2),{flag:'wx'})}}):await generateLocalDraft(context,model,{...localInference,target:task.execution.target,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs),totalBudgetMs:timeoutMs,resumeCheckpoint,revisionNotes,...callbacks});
     const text=JSON.stringify({status:'UNCONFIRMED_LOCAL_DRAFT',target:task.execution.target,value:report,approved:false,published:false},null,2);
     await writeFile(join(dir,'draft.json'),text,{flag:'wx'});artifacts=[{path:'draft.json',sha256:createHash('sha256').update(text).digest('hex')}];ok=true;
    }else{report=await indexReferences({cache,model,limit:1,localInference:{...localInference,timeoutMs:Math.min(timeoutMs,localInference.timeoutMs)},log:()=>{}});ok=report.errors.length===0&&report.blocked===0&&(report.analyzed+report.reused)>0;}
    result={status:ok?0:1,stdout:JSON.stringify(report),stderr:'',artifacts};
-  }else result=spawnSync(process.execPath,['--test',absolute],{
+  }else result=await runLocalProcess(process.execPath,['--test',absolute],{
    cwd:root,encoding:'utf8',timeout:timeoutMs,maxBuffer:4*1024*1024,
    env:{...process.env,CI:'true'}
   });
@@ -125,11 +137,14 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
    command:draft?['existing local provider','structured draft only']:reference?['existing indexReferences','limit=1']:['node','--test',script],shellUsed:false,qualityApproved:false};
   if(draft)execution.artifacts=result.artifacts;
   const proof=join(dir,'execution.json');
-  await writeFile(proof,JSON.stringify(execution,null,2)+'\n',{flag:'wx'});
-  if(autonomous&&success&&!contentBlocked){
-   const exported=await finishAutonomousCarouselExport({directory:dir,publicationDate:JSON.parse(result.stdout).draft.publicationDate,taskId:id});
+  const needsExport=autonomous&&success&&!contentBlocked;
+  if(needsExport)await writeFile(join(dir,'producer-receipt.json'),JSON.stringify({...execution,status:'READY_FOR_RENDER',technicalStatus:'WRITER_COMPLETED',writerFinishedAt:execution.finishedAt,finishedAt:undefined,approved:false,published:false},null,2)+'\n',{flag:'wx'});
+  else await writeFile(proof,JSON.stringify(execution,null,2)+'\n',{flag:'wx'});
+  if(needsExport){
+   const exported=await productionExport({directory:dir,publicationDate:JSON.parse(result.stdout).draft.publicationDate,taskId:id});
    execution.productionExport=exported.productionExport;execution.visualStatus=exported.status;
    if(exported.status==='NEEDS_REVISION'){contentBlocked=true;execution.status='BLOCKED';execution.contentStatus='VISUAL_REVISION_REQUIRED'}
+   execution.finishedAt=new Date().toISOString();await writeFile(proof,JSON.stringify(execution,null,2)+'\n',{flag:'wx'});
   }
   const next=await updateBoard({input:file,id,to:contentBlocked?'BLOCKED':success?'DONE':'FAILED',
    expectedRevision:running.revision,evidence:success?(draft?'Unconfirmed local draft saved; not implementation or author approval':reference?'Bounded local reference index saved evidence':'Allowlisted local test exited successfully'):undefined,
@@ -137,8 +152,10 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
    evidenceFile:success&&!contentBlocked?proof:undefined});
   return {...execution,revision:next.revision,reportSha256:createHash('sha256').update(JSON.stringify(execution)).digest('hex')};
  }catch(error){
-  // A RUNNING task is intentionally not retried or marked DONE on infrastructure failure.
+  // Controlled failure is terminal; abrupt termination is recovered from its saved lease.
+  if(autonomous&&execution)await writeFile(join(dir,'execution.json'),JSON.stringify({...execution,status:'FAIL',technicalStatus:'FAILED',finishedAt:new Date().toISOString(),error:error.message},null,2)+'\n',{flag:'wx'}).catch(()=>{});
   await writeFile(join(dir,'executor-error.json'),JSON.stringify({taskId:id,error:error.message,at:new Date().toISOString()},null,2)+'\n',{flag:'wx'}).catch(()=>{});
+  try{const latest=JSON.parse(await readFile(file,'utf8'));if(latest.tasks.find(t=>t.id===id)?.status==='RUNNING')await updateBoard({input:file,id,to:'BLOCKED',expectedRevision:latest.revision??0,note:'Local execution stopped: '+String(error.message).slice(0,500)+'; saved artifacts retained for verified continuation'})}catch(stateError){await writeFile(join(dir,'executor-state-error.json'),JSON.stringify({error:stateError.message,originalError:error.message}),{flag:'wx'}).catch(()=>{})}
   throw error;
  }
 }

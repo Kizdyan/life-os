@@ -4,7 +4,7 @@ import {mkdtemp,readFile,writeFile,rm,mkdir} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {executeLocalTest,validateExecution,preflightProductionReview,finishAutonomousCarouselExport} from './persona-local-executor.mjs';
+import {executeLocalTest,validateExecution,preflightProductionReview,finishAutonomousCarouselExport,runLocalProcess} from './persona-local-executor.mjs';
 const task=(id,file,status='READY')=>({id,status,dependsOn:[],priority:'P0',kind:'engineering',title:id,acceptance:'Node test PASS',execution:{type:'node-test',file}});
 
 test('invalid local replies are preserved before validation and correction remains bounded',async()=>{
@@ -19,7 +19,7 @@ test('invalid local replies are preserved before validation and correction remai
   await assert.rejects(executeLocalTest({input,id:'RAW',output:join(root,'out'),expectedRevision:0,timeoutMs:1000}),/Invalid local draft result/);
   assert.equal(calls,2);
   for(const n of [1,2]){const raw=JSON.parse(await readFile(join(root,'out',`response-${n}.json`),'utf8'));assert.equal(raw.response.message.content,'malformed reply '+n);assert.equal(raw.approved,false)}
-  assert.equal(JSON.parse(await readFile(input,'utf8')).tasks[0].status,'RUNNING','infrastructure failures require explicit recovery, not automatic retries');
+  assert.equal(JSON.parse(await readFile(input,'utf8')).tasks[0].status,'BLOCKED','controlled failures save a terminal state and never masquerade as live work');
   await assert.rejects(readFile(join(root,'out/draft.json')),{code:'ENOENT'});
  }finally{for(const k of keys)if(prior[k]===undefined)delete process.env[k];else process.env[k]=prior[k];server.closeAllConnections();await new Promise(done=>server.close(done));await rm(root,{recursive:true,force:true})}
 });
@@ -71,7 +71,7 @@ test('executor refuses stale revisions and blocked tasks without side effects',a
 });
 
 test('production preflight verifies local Worker and handoff before inference',async()=>{
- let calls=0;const mock=async(url,options)=>{calls++;if(url.endsWith('/health'))return {ok:true,json:async()=>({service:'persona-media-worker',token:'local-test-token'})};assert.equal(options.headers['X-Persona-Worker-Token'],'local-test-token');return {ok:true,json:async()=>({version:1,status:'READ_ONLY',items:[]})}};
+ let calls=0;const mock=async(url,options)=>{calls++;if(url.endsWith('/health'))return {ok:true,json:async()=>({service:'persona-media-worker',token:'local-test-token'})};assert.equal(options.headers['X-Persona-Worker-Token'],'local-test-token');return {ok:true,json:async()=>({version:1,status:'READ_ONLY',capabilities:{producerReceipts:true},items:[]})}};
  assert.equal((await preflightProductionReview('http://127.0.0.1:3000',mock)).status,'PASS');assert.equal(calls,2);
  await assert.rejects(preflightProductionReview('https://remote.invalid',mock),/Local Persona/);assert.equal(calls,2);
  await assert.rejects(preflightProductionReview('http://127.0.0.1:3000',async url=>url.endsWith('/health')?{ok:true,json:async()=>({service:'persona-media-worker',token:'local-test-token'})}:{ok:true,json:async()=>({version:1,status:'NOT_CONFIGURED',items:[]})}),/not configured/);
@@ -91,4 +91,17 @@ test('completed real-PNG review needs no corrective model call; incomplete revie
  try{const exporter=async active=>{await mkdir(join(active,'export'));await writeFile(join(active,'export/visual-review-summary.json'),JSON.stringify({status:'AUTHOR_REVIEW_REQUIRED',slidesReviewed:5,approved:false,published:false}))};const result=await finishAutonomousCarouselExport({directory:dir,taskId:'TASK',publicationDate:'2026-11-30',exporter,produce:async()=>{edits++;throw Error('Must not repeat completed production')}});assert.equal(edits,0);assert.equal(result.status,'AUTHOR_REVIEW_REQUIRED');assert.equal(result.correctionAttempts,0);
  const invalid=join(dir,'invalid');await mkdir(invalid);await assert.rejects(finishAutonomousCarouselExport({directory:invalid,exporter:async active=>{await mkdir(join(active,'export'));await writeFile(join(active,'export/visual-review-summary.json'),JSON.stringify({status:'AUTHOR_REVIEW_REQUIRED',slidesReviewed:4,approved:false,published:false}))}}),/Incomplete/);
  }finally{await rm(dir,{recursive:true,force:true})}
+});
+
+
+test('local child execution leaves heartbeat alive and bounds timeout and output',async()=>{
+ let ticks=0;const timer=setInterval(()=>ticks++,10);try{const result=await runLocalProcess(process.execPath,['-e','setTimeout(()=>console.log("done"),180)'],{timeout:2000,maxBuffer:1024});assert.equal(result.status,0);assert.match(result.stdout,/done/);assert.ok(ticks>=3,'child must not block the main event loop');const slow=await runLocalProcess(process.execPath,['-e','setInterval(()=>{},1000)'],{timeout:100,maxBuffer:1024});assert.equal(slow.error.code,'ETIMEDOUT');const large=await runLocalProcess(process.execPath,['-e','console.log("x".repeat(10000))'],{timeout:2000,maxBuffer:100});assert.equal(large.error.code,'ENOBUFS');assert.ok(large.stdout.length<=100)}finally{clearInterval(timer)}
+});
+
+
+test('autonomous final PASS is withheld until export; renderer failure preserves writer receipt and blocks the task',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'production-final-proof-')),keys=['PERSONA_NIGHT_CONTEXT_DIR','PERSONA_YANDEX_CACHE_DIR','PERSONA_CAROUSEL_VISION_MODEL','PERSONA_REFERENCE_OLLAMA_ENDPOINT','PERSONA_REFERENCE_OLLAMA_CONTEXT','PERSONA_REFERENCE_OLLAMA_TIMEOUT_MS','PERSONA_PUBLICATION_PREVIEW_URL','PERSONA_PLAYWRIGHT_MODULE','CHROME_PATH'],prior=Object.fromEntries(keys.map(k=>[k,process.env[k]]));const server=createServer((req,res)=>res.end(JSON.stringify(req.url.endsWith('/health')?{service:'persona-media-worker',token:'test-only'}:{version:1,status:'READ_ONLY',capabilities:{producerReceipts:true},items:[]})));await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ try{await mkdir(join(root,'contexts'));await writeFile(join(root,'contexts/carousel.json'),JSON.stringify({workflow:'autonomous-production',publicationDate:'2026-11-30'}));Object.assign(process.env,{PERSONA_NIGHT_CONTEXT_DIR:join(root,'contexts'),PERSONA_YANDEX_CACHE_DIR:root,PERSONA_CAROUSEL_VISION_MODEL:'test-local',PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:'+server.address().port,PERSONA_REFERENCE_OLLAMA_CONTEXT:'1024',PERSONA_REFERENCE_OLLAMA_TIMEOUT_MS:'1000',PERSONA_PUBLICATION_PREVIEW_URL:'http://127.0.0.1:'+server.address().port,PERSONA_PLAYWRIGHT_MODULE:'unit-test-only',CHROME_PATH:'unit-test-only'});
+ for(const fails of [false,true]){const input=join(root,'board-'+fails+'.json'),output=join(root,'out-'+fails);await writeFile(input,JSON.stringify({schemaVersion:1,revision:0,tasks:[{...task('PROD','unused'),kind:'production',execution:{type:'local-draft',target:'carousel'}}]}));const operation=()=>executeLocalTest({input,id:'PROD',output,expectedRevision:0,timeoutMs:1000,produceDraft:async()=>({draft:{publicationDate:'2026-11-30'},readiness:{content:'AUTHOR_REVIEW_REQUIRED'}}),productionExport:async()=>{await assert.rejects(readFile(join(output,'execution.json')),{code:'ENOENT'});const receipt=JSON.parse(await readFile(join(output,'producer-receipt.json'),'utf8'));assert.equal(receipt.status,'READY_FOR_RENDER');if(fails)throw Error('Test renderer failed');return {status:'AUTHOR_REVIEW_REQUIRED',productionExport:join(output,'export')}}});if(fails)await assert.rejects(operation(),/Test renderer failed/);else assert.equal((await operation()).status,'PASS');assert.equal(JSON.parse(await readFile(join(output,'execution.json'),'utf8')).status,fails?'FAIL':'PASS');assert.equal(JSON.parse(await readFile(input,'utf8')).tasks[0].status,fails?'BLOCKED':'DONE');assert.equal(JSON.parse(await readFile(join(output,'draft.json'),'utf8')).approved,false)}
+ }finally{for(const k of keys)if(prior[k]===undefined)delete process.env[k];else process.env[k]=prior[k];await new Promise(r=>server.close(r));await rm(root,{recursive:true,force:true})}
 });
