@@ -2,7 +2,8 @@
  * remote inference, preference inference or claim of full video/audio understanding. */
 import {createHash,randomUUID} from 'node:crypto';
 import {readFile,writeFile,rename,unlink,open,mkdir,realpath,stat,lstat,readdir} from 'node:fs/promises';
-import {join,resolve,relative,isAbsolute,sep,basename} from 'node:path';
+import {join,resolve,relative,isAbsolute,sep,basename,dirname} from 'node:path';
+import {lockProductionSchedule} from './persona_orchestrator.mjs';
 import {pathToFileURL} from 'node:url';
 import {request as httpRequest} from 'node:http';
 import {freemem} from 'node:os';
@@ -81,8 +82,13 @@ export function referenceProviderOptions(env=process.env){
 // A separate abort deadline does not override Node fetch's own headers deadline.
 // Slow opt-in local inference uses native HTTP with one bounded total deadline,
 // no redirect handling, no proxy/credentials and a bounded response body.
+export async function withLocalInferenceSlot(operation,{lockPath=process.env.PERSONA_LOCAL_INFERENCE_LOCK}={}){
+ if(!lockPath)return operation();await mkdir(dirname(resolve(lockPath)),{recursive:true});let lock;
+ try{lock=await lockProductionSchedule(resolve(lockPath))}catch(error){throw Object.assign(Error('Local inference slot unavailable; no duplicate model request'),{code:'LOCAL_INFERENCE_BUSY',cause:error})}
+ let failure;try{return await operation()}catch(error){failure=error;throw error}finally{await lock.close();try{await unlink(resolve(lockPath))}catch(error){if(error.code!=='ENOENT'){if(failure)failure.cleanupError=error.message;else throw error}}}
+}
 export function boundedLocalRequest(url,init){
- return new Promise((resolve,reject)=>{
+ const send=()=>new Promise((resolve,reject)=>{
   const req=httpRequest(url,{method:init.method,headers:init.headers,signal:init.signal},res=>{
    const chunks=[];let length=0;
    res.on('data',chunk=>{length+=chunk.length;if(length>2*1024*1024){res.destroy(Error('Reference response too large'));return}chunks.push(chunk)});
@@ -91,6 +97,7 @@ export function boundedLocalRequest(url,init){
   });
   req.on('error',reject);req.end(init.body);
  });
+ return init.method==='POST'&&/^\/(?:api\/(?:chat|generate)|v1\/chat\/completions)$/.test(new URL(url).pathname)?withLocalInferenceSlot(send):send();
 }
 export function referenceMemoryGuard({installed,runtime,model,contextLength,availableRamBytes}){
  if(!Array.isArray(installed?.models)||!Array.isArray(runtime?.models)||!Number.isFinite(availableRamBytes)||availableRamBytes<0)throw Error('Unknown local model memory status');

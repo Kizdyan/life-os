@@ -4,6 +4,9 @@ import {createHash} from 'node:crypto';
 import {join,resolve} from 'node:path';
 import {inflateSync} from 'node:zlib';
 const config=JSON.parse(await readFile(new URL('../config/carousel-backgrounds.json',import.meta.url),'utf8'));
+export function browserSourceRequestPolicy(state,{url,resourceType}){
+ try{const u=new URL(url);if(resourceType!=='Document'||u.protocol!=='https:'||!state.hosts.includes(u.hostname)||u.username||u.password||u.port)return false;return ++state.documents<=3}catch{return false}
+}
 /** Use the installed browser's network stack for free public sources when the
  * host resolver is unavailable. No JavaScript, credentials or arbitrary hosts. */
 export async function fetchPublicBytesInBrowser(url,{hosts,maxBytes=2*1024*1024,env=process.env}={}){
@@ -12,10 +15,13 @@ export async function fetchPublicBytesInBrowser(url,{hosts,maxBytes=2*1024*1024,
  if(!env.PERSONA_PLAYWRIGHT_MODULE?.startsWith('file:///')||!env.CHROME_PATH)throw Error('Installed source browser not configured');
  const {chromium}=await import(env.PERSONA_PLAYWRIGHT_MODULE),browser=await chromium.launch({headless:true,executablePath:env.CHROME_PATH,timeout:15000});
  const deadline=setTimeout(()=>{void browser.close().catch(()=>{})},20000);
- try{const context=await browser.newContext({javaScriptEnabled:false,serviceWorkers:'block'}),page=await context.newPage();let documents=0;
-  await context.route('**/*',route=>{const r=route.request();return r.resourceType()==='document'&&allowed(r.url())&&++documents<=3?route.continue():route.abort()});
+ try{const context=await browser.newContext({javaScriptEnabled:false,serviceWorkers:'block'}),page=await context.newPage(),cdp=await context.newCDPSession(page),policy={hosts,documents:0};let interceptionError;
+  // Playwright route handlers cover only the first URL in a redirect chain.
+  // Chromium Fetch pauses EACH redirected request before any transmission.
+  cdp.on('Fetch.requestPaused',event=>{const ok=browserSourceRequestPolicy(policy,{url:event.request.url,resourceType:event.resourceType});void cdp.send(ok?'Fetch.continueRequest':'Fetch.failRequest',{requestId:event.requestId,...(ok?{}:{errorReason:'BlockedByClient'})}).catch(error=>{interceptionError=error})});
+  await cdp.send('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]});
   const response=await page.goto(url,{waitUntil:'domcontentloaded',timeout:15000});if(!response||!allowed(response.url()))throw Error('Untrusted browser response');const headers=await response.allHeaders();if(Number(headers['content-length'])>maxBytes)throw Error('Browser source too large');
-  const bytes=await response.body();if(bytes.length>maxBytes)throw Error('Browser source too large');return {bytes,url:response.url(),status:response.status(),headers};
+  const bytes=await response.body();if(interceptionError)throw Error('Source interception failed');if(bytes.length>maxBytes)throw Error('Browser source too large');return {bytes,url:response.url(),status:response.status(),headers};
  }finally{clearTimeout(deadline);await browser.close()}
 }
 export function editorialImageCache(env=process.env){

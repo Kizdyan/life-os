@@ -84,7 +84,7 @@ export async function runNightBatch({input,output,maxTasks=50,maxDurationMs=12*3
    if(attempts>=2&&!resumeFrom){await updateBoard({input:boardPath,id:task.id,to:'BLOCKED',expectedRevision:revision,note:'Two-attempt ceiling reached; explicit inspection required'});continue}
    if(task.status==='QUEUED')revision=(await updateBoard({input:boardPath,id:task.id,to:'READY',expectedRevision:revision})).revision;
    const taskOutput=join(out,runId+'-'+task.id);state.active={taskId:task.id,directory:taskOutput};await snapshot();
-   const result=await executeLocalTest({input:boardPath,id:task.id,output:taskOutput,expectedRevision:revision,timeoutMs:Math.min(task.execution?.type==='local-draft'?3600000:task.execution?.type==='reference-index'?1800000:120000,Math.max(1000,maxDurationMs-(Date.now()-start)))});
+   const result=await executeLocalTest({input:boardPath,id:task.id,output:taskOutput,expectedRevision:revision,timeoutMs:Math.min(task.execution?.type==='local-draft'?3600000:task.execution?.type==='reference-index'?1800000:task.execution?.type==='hermes-checked'?900000:120000,Math.max(1000,maxDurationMs-(Date.now()-start)))});
    state.executed++;state.results.push({id:task.id,status:result.status});await snapshot();
   }
   if(state.status==='RUNNING')state.status='FINISHED';state.elapsedMs=Date.now()-start;await snapshot();

@@ -31,3 +31,14 @@ test('image source network failure is explicit and never reaches a paid fallback
  const cache=await mkdtemp(join(tmpdir(),'commons-offline-'));
  try{await assert.rejects(searchCommonsImages('Model query',{cache,fetchImpl:async()=>{throw Error('socket unavailable')}}),e=>e.code==='COMMONS_SOURCE_UNAVAILABLE');}finally{await rm(cache,{recursive:true,force:true})}
 });
+
+test('browser source request policy checks every redirect hop and refuses private/unlisted hosts',async()=>{
+ const {browserSourceRequestPolicy}=await import('./persona-carousel-backgrounds.mjs'),state={hosts:['www.carterburwell.com'],documents:0};
+ assert.equal(browserSourceRequestPolicy(state,{url:'https://www.carterburwell.com/projects/',resourceType:'Document'}),true);
+ assert.equal(browserSourceRequestPolicy(state,{url:'http://127.0.0.1/private',resourceType:'Document',redirectedRequestId:'first'}),false);
+ assert.equal(browserSourceRequestPolicy(state,{url:'https://unlisted.example/',resourceType:'Document',redirectedRequestId:'first'}),false);
+ assert.equal(browserSourceRequestPolicy(state,{url:'https://www.carterburwell.com/next/',resourceType:'Document',redirectedRequestId:'first'}),true);
+ assert.equal(browserSourceRequestPolicy(state,{url:'https://www.carterburwell.com/final/',resourceType:'Document',redirectedRequestId:'second'}),true);
+ assert.equal(browserSourceRequestPolicy(state,{url:'https://www.carterburwell.com/too-many/',resourceType:'Document',redirectedRequestId:'third'}),false);
+ assert.equal(browserSourceRequestPolicy({hosts:state.hosts,documents:0},{url:'https://www.carterburwell.com/script.js',resourceType:'Script'}),false);
+});

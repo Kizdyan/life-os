@@ -8,14 +8,27 @@ import {spawn} from 'node:child_process';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {resolve,join,relative,isAbsolute,basename,dirname} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
-import {pathToFileURL} from 'node:url';
+import {pathToFileURL,fileURLToPath} from 'node:url';
 import {validateTaskBoard} from './persona-task-dispatcher.mjs';
 import {updateBoard} from './persona-task-journal.mjs';
-import {indexReferences,referenceProviderOptions,generateLocalDraft} from './persona-reference-intelligence.mjs';
+import {indexReferences,referenceProviderOptions,generateLocalDraft,withLocalInferenceSlot,probeReferenceHeadroom} from './persona-reference-intelligence.mjs';
+import {lockProductionSchedule} from './persona_orchestrator.mjs';
+import {unlink} from 'node:fs/promises';
 import {imageOnlyCorrectionIndices} from './persona-carousel-visual-review.mjs';
 import {generateAutonomousLocalCarousel} from './persona-carousel-research.mjs';
+import {boundedLocalRequest} from './persona-reference-intelligence.mjs';
 
 const root=resolve(import.meta.dirname,'..');
+/** Existing Capacity OS owns selection. This adapter adds no capability ratings. */
+export async function routeCheckedHermesTask(env=process.env,{runtimeIdentity=async()=>{const p=referenceProviderOptions(env);if(!p)throw Error('Explicit local runtime profile required');const r=await boundedLocalRequest(p.endpoint+'/api/tags',{method:'GET',signal:AbortSignal.timeout(5000)});if(!r.ok)throw Error('Runtime identity unavailable');return r.json()}}={}){
+ if(!env.PERSONA_AI_CAPACITY_ROUTER_MODULE?.startsWith('file:///')||!env.PERSONA_AI_CAPACITY_EVIDENCE_FILE)throw Error('Existing AI Capacity router and measured evidence required');
+ const modulePath=fileURLToPath(env.PERSONA_AI_CAPACITY_ROUTER_MODULE),raw=await readFile(env.PERSONA_AI_CAPACITY_EVIDENCE_FILE);if(raw.length>64000)throw Error('Oversized Capacity evidence');const evidence=JSON.parse(raw),profile=evidence.profile,runtime=await runtimeIdentity(),identity=runtime.models?.find(m=>m.name===env.PERSONA_CAROUSEL_VISION_MODEL);
+ if(!/^[a-f0-9]{64}$/.test(evidence.modelDigest??'')||evidence.modelDigest!==identity?.digest||profile?.id!=='local:'+env.PERSONA_CAROUSEL_VISION_MODEL||profile.provider!=='local'||!profile.tools?.includes('ollama')||!Number.isFinite(profile.capabilities?.['custom:persona-publication-policy'])||profile.capabilities['custom:persona-publication-policy']<3||profile.capabilities['custom:persona-publication-policy']>5)throw Error('Measured local capability identity unavailable');
+ const {routeAgentTask}=await import(env.PERSONA_AI_CAPACITY_ROUTER_MODULE);if(typeof routeAgentTask!=='function')throw Error('Existing Capacity router unavailable');
+ const task={id:'hermes-checked-file-qualification',projectId:'persona',dataClass:'internal',requiredCapabilities:['custom:persona-publication-policy'],requiredTools:['ollama'],risk:'auto_report'},selection=routeAgentTask(task,[{...profile,available:true}]);
+ if(selection.status!=='assigned'||selection.agentId!==profile.id||selection.provider!=='local')throw Error('Existing Capacity router blocked checked task');
+ return {task,selection,qualificationOnly:true,modelDigest:evidence.modelDigest,evidenceSha256:createHash('sha256').update(raw).digest('hex'),routerSha256:createHash('sha256').update(await readFile(modulePath)).digest('hex'),approved:false,published:false};
+}
 /** Bounded child execution that keeps the controller heartbeat responsive. */
 export async function runLocalProcess(file,args,{timeout=120000,maxBuffer=4*1024*1024,...options}={}){
  if(!Number.isInteger(timeout)||timeout<1||timeout>4*3600000||!Number.isInteger(maxBuffer)||maxBuffer<1||maxBuffer>16*1024*1024)throw Error('Invalid child process limits');
@@ -26,6 +39,34 @@ export async function runLocalProcess(file,args,{timeout=120000,maxBuffer=4*1024
   const collect=(target,chunk)=>{const room=Math.max(0,maxBuffer-bytes);target.push(chunk.subarray(0,room));bytes+=Math.min(room,chunk.length);if(chunk.length>room)stop('ENOBUFS')};
   child.stdout.on('data',chunk=>collect(out,chunk));child.stderr.on('data',chunk=>collect(err,chunk));child.once('error',e=>{error=e;finish(null,null)});child.once('close',finish);timer=setTimeout(()=>stop('ETIMEDOUT'),timeout);
  });
+}
+export async function verifyCheckedHermesResult(directory,inputSha256){
+ const dir=resolve(directory),hash=b=>createHash('sha256').update(b).digest('hex'),result=await readFile(join(dir,'result.md')),evidence=JSON.parse(await readFile(join(dir,'result-evidence.json'),'utf8')),events=(await readFile(join(dir,'tool-events.jsonl'),'utf8')).trim().split('\n').map(l=>JSON.parse(l));
+ const readObserved=events.some(e=>e.tool==='read_job_input'&&e.sha256===inputSha256),saveObserved=events.some(e=>e.tool==='save_job_result'&&e.sha256===evidence.sha256),saveStarted=events.some(e=>e.tool==='save_job_result_started'&&e.sha256===evidence.sha256);
+ if(hash(result)!==evidence.sha256||evidence.inputSha256!==inputSha256||evidence.approved!==false||evidence.published!==false||result.length<100||result.length>24000||!readObserved||!(saveObserved||saveStarted))throw Error('Hermes result or actual tool evidence missing');
+ return {status:'SAVED_FOR_REVIEW',directory:dir,evidence,recoveredWrite:!saveObserved&&saveStarted,approved:false,published:false};
+}
+/** Adapter only: same process runner and production mutex, installed native SDK.
+ * Tool qualification does not silently promote Hermes to an unrestricted agent. */
+export async function runCheckedHermesTask({inputFile,directory,prompt,budgetSeconds=900,reasoning='none',inspectTools=false,env=process.env,run=runLocalProcess}={}){
+ if(!env.PERSONA_HERMES_PYTHON||!env.PERSONA_HERMES_SOURCE||typeof prompt!=='string'||prompt.length<20||prompt.length>2000||!Number.isInteger(budgetSeconds)||budgetSeconds<60||budgetSeconds>1200||!['none','medium'].includes(reasoning)||env.PERSONA_CAROUSEL_VISION_MODEL!=='qwen3.6:27b-q4_K_M')throw Error('Explicit bounded installed Hermes profile required');
+ const inferenceProfile=inspectTools?null:referenceProviderOptions(env);if(!inspectTools&&(inferenceProfile?.endpoint!=='http://127.0.0.1:11435'||inferenceProfile.contextLength!==65536))throw Error('Hermes admission must inspect the same runtime and 65536 context as its SDK');
+ let productionLock,lockPath;
+ if(!inspectTools){if(!env.PERSONA_EDITORIAL_HANDOFF_DIR||!env.PERSONA_LOCAL_INFERENCE_LOCK)throw Error('Shared production and inference slots required');lockPath=join(env.PERSONA_EDITORIAL_HANDOFF_DIR,'.night.lock');let owned=false;try{owned=JSON.parse(await readFile(lockPath,'utf8')).pid===process.pid}catch(error){if(error.code!=='ENOENT')throw error}if(!owned)productionLock=await lockProductionSchedule(lockPath)}
+ try{
+ const bytes=await readFile(inputFile);if(bytes.length<10||bytes.length>20000)throw Error('Invalid bounded Hermes input');const dir=resolve(directory),hash=b=>createHash('sha256').update(b).digest('hex');
+ const job={version:1,model:env.PERSONA_CAROUSEL_VISION_MODEL,endpoint:'http://127.0.0.1:11435/v1',inputSha256:hash(bytes),budgetSeconds,reasoning,prompt};await mkdir(dir,{recursive:true});
+ try{await writeFile(join(dir,'job.json'),JSON.stringify(job),{flag:'wx'});await writeFile(join(dir,'input.json'),bytes,{flag:'wx'})}catch(error){if(error.code!=='EEXIST')throw error;if(JSON.stringify(JSON.parse(await readFile(join(dir,'job.json'),'utf8')))!==JSON.stringify(job)||hash(await readFile(join(dir,'input.json')))!==job.inputSha256)throw Error('Hermes job checkpoint changed')}
+ const profile=join(dir,'profile');await mkdir(profile,{recursive:true});try{await writeFile(join(profile,'config.yaml'),'model:\n  default: qwen3.6:27b-q4_K_M\n  provider: custom\n  context_length: 65536\nplugins:\n  enabled: []\ntools:\n  tool_search:\n    enabled: off\nmemory:\n  memory_enabled: false\n  user_profile_enabled: false\nfallback_providers: []\nauth:\n  adopt_external_logins: false\ntelemetry:\n  shared_metrics:\n    enabled: false\n    send: false\n',{flag:'wx'})}catch(error){if(error.code!=='EEXIST')throw error}
+ const childEnv=Object.fromEntries(['PATH','SystemRoot','SYSTEMROOT','WINDIR','COMSPEC','PATHEXT','USERPROFILE','LOCALAPPDATA','APPDATA','PROGRAMFILES','PROGRAMDATA','TEMP','TMP'].filter(k=>env[k]!==undefined).map(k=>[k,env[k]]));Object.assign(childEnv,{HERMES_HOME:profile,HERMES_DISABLE_LAZY_INSTALLS:'1',HERMES_SAFE_MODE:'1',HERMES_INSTALL_ROOT:env.PERSONA_HERMES_SOURCE,HF_HUB_OFFLINE:'1',HF_HUB_DISABLE_TELEMETRY:'1',DO_NOT_TRACK:'1',NO_PROXY:'127.0.0.1,localhost',HTTP_PROXY:'http://127.0.0.1:9',HTTPS_PROXY:'http://127.0.0.1:9'});
+ const execute=()=>run(env.PERSONA_HERMES_PYTHON,['-I','-B',join(root,'tools/persona_hermes_checked_task.py'),'--job-dir',dir,'--source',env.PERSONA_HERMES_SOURCE,...(inspectTools?['--inspect-tools']:[])],{cwd:dir,env:childEnv,timeout:inspectTools?90000:budgetSeconds*1000,maxBuffer:1024*1024});
+ const admitted=async()=>{await probeReferenceHeadroom(job.model,inferenceProfile);const assignment=await routeCheckedHermesTask(env);try{await writeFile(join(dir,'capacity-assignment.json'),JSON.stringify(assignment),{flag:'wx'})}catch(error){if(error.code!=='EEXIST')throw error;if(JSON.stringify(JSON.parse(await readFile(join(dir,'capacity-assignment.json'),'utf8')))!==JSON.stringify(assignment))throw Error('Capacity assignment checkpoint changed')}return execute()};
+ const processResult=inspectTools?await execute():await withLocalInferenceSlot(admitted,{lockPath:env.PERSONA_LOCAL_INFERENCE_LOCK});
+ await writeFile(join(dir,'process-'+randomUUID()+'.json'),JSON.stringify({exitCode:processResult.status,error:processResult.error?.message??null,stdout:processResult.stdout,stderr:processResult.stderr,approved:false,published:false}),{flag:'wx'});
+ if(processResult.error||processResult.status!==0)throw Error('Bounded Hermes task did not complete; saved artifacts retained');
+ if(inspectTools){const result=JSON.parse(processResult.stdout);if(result.status!=='TOOLS_INSPECTED'||result.modelCalls!==0||JSON.stringify([...result.tools].sort())!==JSON.stringify(['read_job_input','save_job_result']))throw Error('Hermes exposed unexpected tools');return result}
+ return verifyCheckedHermesResult(dir,job.inputSha256);
+ }finally{if(productionLock){await productionLock.close();await unlink(lockPath)}}
 }
 const allowlist=new Set([
  'tools/persona-task-operations.test.mjs',
@@ -38,6 +79,7 @@ const allowlist=new Set([
  'tools/persona-production-brief.test.mjs'
 ]);
 export function validateExecution(task){
+ if(task?.kind==='production'&&task.execution?.type==='hermes-checked'&&Object.keys(task.execution).length===1&&process.env.PERSONA_HERMES_CHECKED_ENABLED==='1')return 'hermes-checked';
  if(task?.kind==='production'&&task.execution?.type==='local-draft'&&['persona-audit','topics','carousel','tiktok','life-os-audit'].includes(task.execution.target)&&Object.keys(task.execution).every(k=>['type','target'].includes(k)))return 'local-draft';
  if(task?.kind==='production'&&task.execution?.type==='reference-index'&&Object.keys(task.execution).length===1)return 'reference-index';
  if(!task||task.kind!=='engineering'||task.execution?.type!=='node-test'||!allowlist.has(task.execution.file))
@@ -86,7 +128,7 @@ export async function finishAutonomousCarouselExport({directory,publicationDate,
  if(active!==directory){const receipt=JSON.parse(await readFile(join(active,'producer-receipt.json'),'utf8'));await writeFile(join(active,'execution.json'),JSON.stringify({...receipt,status:'PASS',technicalStatus:'COMPLETED',visualStatus:final.status,productionExport:final.productionExport,finishedAt:new Date().toISOString()},null,2),{flag:'wx'})}
  await writeFile(join(directory,'production-result.json'),JSON.stringify(final,null,2),{flag:'wx'});return final;
 }
-export async function executeLocalTest({input,id,output,expectedRevision,timeoutMs=120000,resumeCheckpoint,revisionNotes,produceDraft=generateAutonomousLocalCarousel,productionExport=finishAutonomousCarouselExport}={}){
+export async function executeLocalTest({input,id,output,expectedRevision,timeoutMs=120000,resumeCheckpoint,revisionNotes,produceDraft=generateAutonomousLocalCarousel,productionExport=finishAutonomousCarouselExport,hermesRunner=runCheckedHermesTask}={}){
  if(!Number.isInteger(expectedRevision)||expectedRevision<0)throw Error('Expected board revision required');
  if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>3600000)throw Error('Invalid timeout');
  const file=resolve(input),dir=resolve(output);
@@ -97,7 +139,7 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
  if(!task||task.status!=='READY')throw Error('Task must be READY');
  if(task.dependsOn.some(dep=>board.tasks.find(x=>x.id===dep)?.status!=='DONE'))throw Error('Dependencies incomplete');
  const script=validateExecution(task);
- const reference=script==='reference-index',draft=script==='local-draft';
+ const reference=script==='reference-index',draft=script==='local-draft',hermes=script==='hermes-checked';
  if(resumeCheckpoint!==undefined&&(!draft||task.execution.target!=='carousel'))throw Error('Only carousel draft checkpoints can resume');
  const absolute=resolve(root,script);
  if(isAbsolute(script)||relative(root,absolute).startsWith('..'))throw Error('Invalid script path');
@@ -108,7 +150,11 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
  try{
   const running=await updateBoard({input:file,id,to:'RUNNING',expectedRevision});
   let result;
-  if(reference||draft){
+  if(hermes){
+   const contextRoot=process.env.PERSONA_NIGHT_CONTEXT_DIR;if(!contextRoot)throw Error('Explicit checked Hermes context required');const source=await readFile(join(resolve(contextRoot),'hermes.json'),'utf8');if(Buffer.byteLength(source)>6000)throw Error('Oversized Hermes assignment');const context=JSON.parse(source);
+   if(Object.keys(context).some(k=>!['inputFile','prompt','reasoning'].includes(k)))throw Error('Unexpected Hermes assignment field');
+   const report=await hermesRunner({...context,directory:join(resolve(contextRoot),'hermes-jobs',task.id),budgetSeconds:Math.min(900,Math.floor(timeoutMs/1000))});if(report.status!=='SAVED_FOR_REVIEW'||report.approved!==false||report.published!==false)throw Error('Checked Hermes result not ready for review');result={status:0,stdout:JSON.stringify(report),stderr:''};
+  }else if(reference||draft){
    const localInference=referenceProviderOptions();
    const cache=process.env.PERSONA_YANDEX_CACHE_DIR,model=process.env.PERSONA_CAROUSEL_VISION_MODEL;
    if(!cache||!model||!localInference)throw Error('Explicit local reference cache/model/profile required; no cloud fallback');
@@ -133,11 +179,11 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
   });
   const success=!result.error&&result.status===0;
   let contentBlocked=draft&&success&&JSON.parse(result.stdout).readiness?.content==='BLOCKED';
-  execution={schemaVersion:1,kind:draft?'LOCAL_UNCONFIRMED_DRAFT':reference?'LOCAL_REFERENCE_INDEX':'LOCAL_NODE_TEST',taskId:id,script,startedAt,
+  execution={schemaVersion:1,kind:hermes?'LOCAL_HERMES_REPORT':draft?'LOCAL_UNCONFIRMED_DRAFT':reference?'LOCAL_REFERENCE_INDEX':'LOCAL_NODE_TEST',taskId:id,script,startedAt,
    finishedAt:new Date().toISOString(),status:contentBlocked?'BLOCKED':success?'PASS':'FAIL',technicalStatus:success?'COMPLETED':'FAILED',contentStatus:draft&&success?(JSON.parse(result.stdout).readiness?.content??'UNCONFIRMED'):null,
    exitCode:result.status,error:result.error?.message??null,
    stdout:(result.stdout??'').slice(-100000),stderr:(result.stderr??'').slice(-100000),
-   command:draft?['existing local provider','structured draft only']:reference?['existing indexReferences','limit=1']:['node','--test',script],shellUsed:false,qualityApproved:false};
+   command:hermes?['installed native Hermes','checked file tools','hard child deadline']:draft?['existing local provider','structured draft only']:reference?['existing indexReferences','limit=1']:['node','--test',script],shellUsed:false,qualityApproved:false};
   if(draft)execution.artifacts=result.artifacts;
   const proof=join(dir,'execution.json');
   const needsExport=autonomous&&success&&!contentBlocked;
