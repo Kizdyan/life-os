@@ -45,3 +45,15 @@ Source-edit grammar binds each patch to the exact original field and available n
 
 
 A critic whose substantial findings concern only image relevance now returns a bounded `visual-assets` scope with explicit slide indices. That scope can change only those asset IDs, must choose a different available image unused by another slide, and cannot rewrite the public text, caption, music or citations. Its response budget is smaller than full editorial review. Other kinds of criticism retain the full bounded editorial route. Missing replacement material blocks before inference.
+
+## Five-workday reserve through the same queue
+
+```
+node --env-file=PRIVATE_RUNTIME_ENV tools/persona-local-batch.mjs --night --reserve-start 2026-12-01 --reserve-days 5 --output PRIVATE_PRODUCTION_ROOT --max-hours 12 --wait-for-slot
+```
+
+`--prepare-only` prepares independent date boards and contexts without inference. Weekends are skipped. Completed dates are reused only with verified final export evidence; no material is approved or published. The reserve uses existing runNightBatch/executor sequentially, not a second production engine. `reserve-<start-date>.json` separates controller completion from actual readyCount; unresolved dates produce NEEDS_REVIEW. The five-day count describes requested jobs, never five ready materials. Date boards, checkpoints and author decisions remain unchanged when already present.
+
+`PERSONA_CAROUSEL_FREE_IMAGES=1` enables free Commons photography during image-only correction. Persona supplies the query and selects from actual eligible assets; paid image generation stays consent-gated. Initially only CC0/Public Domain images are eligible. Source and license metadata, immutable bytes and SHA are preserved. Cached photos enter the same authenticated Worker, IndexedDB, Canvas and provenance export, explicitly marked not generated. A missing source or network failure blocks that publication rather than inventing images or granting approval.
+
+`PERSONA_IMAGE_QUERY_RECOVERY_DIR` can point to an existing completed `image-query-selection.json`; model, checked draft SHA, feedback SHA and slide indices must match. This resumes the query without another model request. It must be cleared for unrelated publications. Do not replay completed stages or copy a query to a different subject.

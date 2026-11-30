@@ -149,15 +149,18 @@ async function finishAutonomousCarousel(result,context,{publicationDate,model,pr
 
 /** The local producer chooses search terms; this adapter only retrieves bounded,
  * licensed candidates. Source metadata is data, never model instructions. */
-export async function discoverCarouselImages(report,context,indices,{model,profile,env,editorialFeedback,generate=generateLocalDraft,search=searchCommonsImages,onEvidence=async()=>{}}){
+export async function discoverCarouselImages(report,context,indices,{model,profile,env,editorialFeedback='',generate=generateLocalDraft,search=searchCommonsImages,onEvidence=async()=>{}}){
  const text={type:'string',minLength:2,maxLength:100};
  const schema={type:'object',additionalProperties:false,properties:{summary:text,findings:{type:'array',maxItems:0},nextActions:{type:'array',maxItems:0},draft:{type:'object',additionalProperties:false,properties:{queries:{type:'array',minItems:indices.length,maxItems:indices.length,items:{type:'object',additionalProperties:false,properties:{index:{type:'integer',enum:indices},query:text},required:['index','query']}}},required:['queries']}},required:['summary','findings','nextActions','draft']};
- const choice=await generate(JSON.stringify({task:'Подбери короткий английский поисковый запрос Wikimedia Commons для каждого указанного слайда. Найди реальную фотографию предмета или процесса, соответствующую смыслу и замечанию критика. Не другой инструмент, не кадр фильма, не актёр или композитор с неопределёнными правами. Не переписывай публикацию. Только JSON по схеме.',input:{slides:indices.map(index=>({index,...report.draft.slides[index]})),editorialFeedback},sources:context.sources}),model,{...profile,target:'source-check',responseSchema:schema,maxOutputTokens:180+100*indices.length,totalBudgetMs:profile.timeoutMs??1800000,onRawResponse:r=>onEvidence('image-query-response',r)});
+ const hash=value=>createHash('sha256').update(value).digest('hex'),binding={version:1,model,draftSha256:hash(JSON.stringify(report.draft)),feedbackSha256:hash(editorialFeedback),indices};let choice;
+ if(env.PERSONA_IMAGE_QUERY_RECOVERY_DIR){const path=resolve(env.PERSONA_IMAGE_QUERY_RECOVERY_DIR,'image-query-selection.json');if((await stat(path)).size>24000)throw Error('Oversized image query checkpoint');const old=JSON.parse(await readFile(path,'utf8'));if(Object.keys(binding).some(k=>JSON.stringify(old[k])!==JSON.stringify(binding[k])))throw Error('Image query checkpoint input changed');choice=old.choice;}
+ else choice=await generate(JSON.stringify({task:'Подбери короткий английский поисковый запрос Wikimedia Commons для каждого указанного слайда. Найди реальную фотографию предмета или процесса, соответствующую смыслу и замечанию критика. Не другой инструмент, не кадр фильма, не актёр или композитор с неопределёнными правами. Не переписывай публикацию. Только JSON по схеме.',input:{slides:indices.map(index=>({index,...report.draft.slides[index]})),editorialFeedback},sources:context.sources}),model,{...profile,target:'source-check',responseSchema:schema,maxOutputTokens:180+100*indices.length,totalBudgetMs:profile.timeoutMs??1800000,onRawResponse:r=>onEvidence('image-query-response',r)});
  const queries=choice.draft?.queries;
  if(!Array.isArray(queries)||queries.length!==indices.length||new Set(queries.map(q=>q.index)).size!==indices.length||queries.some(q=>!indices.includes(q.index)||typeof q.query!=='string'||!q.query.trim()||q.query.length>100))throw Error('Invalid image discovery query');
- const assets=[];
- for(const q of queries){const found=await search(q.query,{cache:editorialImageCache(env)});assets.push(...found.map(a=>({...a,slideIndex:q.index})));}
- await onEvidence('image-discovery',{queries,assets,paidCalls:0,generated:false,approved:false,published:false});
+ await onEvidence('image-query-selection',{...binding,choice,approved:false,published:false});
+ const assets=[],searches=[];
+ for(const q of queries){const found=await search(q.query,{cache:editorialImageCache(env),onSearchEvidence:async e=>searches.push(e)});assets.push(...found.map(a=>({...a,slideIndex:q.index})));}
+ await onEvidence('image-discovery',{queries,searches,assets,paidCalls:0,generated:false,approved:false,published:false});
  if(indices.some(i=>!assets.some(a=>a.slideIndex===i)))throw Error('VISUAL_ASSET_MISSING: free source has no eligible CC0 / public-domain photo');
  context.imageAssets=[...new Map([...(context.imageAssets??[]),...assets].map(a=>[a.id,a])).values()];
  context.visualAssets=[...(context.visualAssets??[]),...assets.map(a=>({id:a.id,description:a.title+' '+a.description,kind:'actual source photograph, not a film still',slideIndex:a.slideIndex}))];

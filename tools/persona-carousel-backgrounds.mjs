@@ -25,25 +25,34 @@ export function validCommonsAsset(a){
 }
 /** Free source photography, never image generation. Only CC0 / public-domain files;
  * author review of source, suitability and other rights remains mandatory. */
-export async function searchCommonsImages(query,{cache,fetchImpl=fetch}={}){
+export async function searchCommonsImages(query,{cache,fetchImpl=fetch,onSearchEvidence=async()=>{}}={}){
  if(typeof query!=='string'||!query.trim()||query.length>160||/[\x00-\x1f]/.test(query))throw Error('Invalid Commons query');
  if(!cache)throw Error('Editorial image cache not configured');
- const api=new URL('https://commons.wikimedia.org/w/api.php');
- api.search=new URLSearchParams({action:'query',generator:'search',gsrsearch:query,gsrnamespace:'6',gsrlimit:'4',prop:'imageinfo',iiprop:'url|extmetadata|size|mime',iiurlwidth:'1600',format:'json'}).toString();
  const options=()=>({redirect:'error',signal:AbortSignal.timeout(20000),headers:{'User-Agent':'PersonaEditorial/1.0 (source-backed draft review)'}});
- const data=JSON.parse((await limitedBytes(await fetchImpl(api.href,options()),1024*1024)).toString('utf8'));
- if(data.error)throw Error('Commons query rejected');
+ const request=async url=>{try{return await fetchImpl(url,options())}catch{throw Object.assign(Error('COMMONS_SOURCE_UNAVAILABLE: public image source request failed; no paid fallback'),{code:'COMMONS_SOURCE_UNAVAILABLE'})}};
  const assets=[];await mkdir(cache,{recursive:true});
+ // Commons AND-search often finds nothing for a full photographic brief. Keep
+ // model-chosen subject terms; remove only generic shot/style modifiers once.
+ const modifiers=new Set(['close','up','closeup','close-up','instrument','photograph','photography','photo','cinematic','detail','detailed','moody','lighting']);
+ const broader=query.split(/\s+/).filter(w=>!modifiers.has(w.toLowerCase())).join(' ');
+ for(const actualQuery of [...new Set([query,...(broader?[broader]:[])])]){
+ const api=new URL('https://commons.wikimedia.org/w/api.php');
+ api.search=new URLSearchParams({action:'query',generator:'search',gsrsearch:actualQuery,gsrnamespace:'6',gsrlimit:'4',prop:'imageinfo',iiprop:'url|extmetadata|size|mime',iiurlwidth:'1600',format:'json'}).toString();
+ const data=JSON.parse((await limitedBytes(await request(api.href),1024*1024)).toString('utf8'));
+ if(data.error)throw Error('Commons query rejected');
+ await onSearchEvidence({query:actualQuery,fetchedAt:new Date().toISOString(),results:Object.values(data.query?.pages??{}).slice(0,4).map(p=>({title:p.title,license:plain(p.imageinfo?.[0]?.extmetadata?.LicenseShortName?.value),width:p.imageinfo?.[0]?.width,height:p.imageinfo?.[0]?.height,mime:p.imageinfo?.[0]?.mime}))});
  for(const p of Object.values(data.query?.pages??{}).slice(0,4)){
   const info=p.imageinfo?.[0],m=info?.extmetadata??{},license=plain(m.LicenseShortName?.value),url=info?.thumburl??info?.url;
   if(!info||!publicCommonsUrl(url,'upload.wikimedia.org')||!publicCommonsUrl(info.descriptionurl,'commons.wikimedia.org')||!['CC0','Public domain'].includes(license)||!['image/jpeg','image/png'].includes(info.thumbmime??info.mime)||info.width<900||info.height<600||info.width>20000||info.height>20000)continue;
-  const mime=info.thumbmime??info.mime,bytes=await limitedBytes(await fetchImpl(url,options()),8*1024*1024);
+  const mime=info.thumbmime??info.mime,bytes=await limitedBytes(await request(url),8*1024*1024);
   if(!photoBytes(bytes,mime))throw Error('Invalid Commons image bytes');
   const sha256=imageHash(bytes),asset={id:'commons-'+sha256,sha256,provider:'wikimedia-commons',generated:false,title:plain(p.title).slice(0,500),description:plain(m.ImageDescription?.value).slice(0,900),author:plain(m.Artist?.value).slice(0,1000),license,licenseUrl:plain(m.LicenseUrl?.value).slice(0,500),sourceUrl:info.descriptionurl,downloadUrl:url,mime,width:info.thumbwidth??info.width,height:info.thumbheight??info.height,fetchedAt:new Date().toISOString(),query,rightsStatus:'AUTHOR_REVIEW_REQUIRED'};
   if(!validCommonsAsset(asset))continue;
   const file=join(cache,sha256+(mime==='image/jpeg'?'.jpg':'.png'));
   try{await writeFile(file,bytes,{flag:'wx'})}catch(error){if(error.code!=='EEXIST')throw error;const old=await readCommonsImage(cache,asset);if(imageHash(old.bytes)!==sha256)throw Error('Cached image hash changed')}
   assets.push(asset);
+ }
+ if(assets.length)break;
  }
  return assets;
 }

@@ -21,3 +21,13 @@ test('Commons source refuses unsafe URLs, missing licenses, redirect and oversiz
  await assert.rejects(searchCommonsImages('model query',{cache,fetchImpl:async()=>new Response('x',{headers:{'Content-Length':'9000000'}})}),/large/);
  }finally{await rm(cache,{recursive:true,force:true})}
 });
+
+test('Commons search relaxes only generic photographic modifiers after an empty result',async()=>{
+ const cache=await mkdtemp(join(tmpdir(),'commons-query-')),queries=[];
+ try{await searchCommonsImages('Fixture instrument close up',{cache,fetchImpl:async(url)=>{queries.push(new URL(url).searchParams.get('gsrsearch'));return Response.json({batchcomplete:''})}});assert.deepEqual(queries,['Fixture instrument close up','Fixture']);}finally{await rm(cache,{recursive:true,force:true})}
+});
+
+test('image source network failure is explicit and never reaches a paid fallback',async()=>{
+ const cache=await mkdtemp(join(tmpdir(),'commons-offline-'));
+ try{await assert.rejects(searchCommonsImages('Model query',{cache,fetchImpl:async()=>{throw Error('socket unavailable')}}),e=>e.code==='COMMONS_SOURCE_UNAVAILABLE');}finally{await rm(cache,{recursive:true,force:true})}
+});

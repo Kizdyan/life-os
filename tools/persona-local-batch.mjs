@@ -3,10 +3,10 @@
  * Explicit opt-in, sequential, offline batch execution of allowlisted test tasks.
  * No autonomous retries, paid AI calls, merges or publishing.
  */
-import {readFile,mkdir,writeFile,rename,unlink,statfs} from 'node:fs/promises';
+import {readFile,mkdir,writeFile,rename,unlink,statfs,stat} from 'node:fs/promises';
 import {freemem} from 'node:os';
-import {randomUUID} from 'node:crypto';
-import {resolve,join} from 'node:path';
+import {randomUUID,createHash} from 'node:crypto';
+import {resolve,join,relative,isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {dispatch} from './persona-task-dispatcher.mjs';
 import {validateExecution,executeLocalTest} from './persona-local-executor.mjs';
@@ -141,12 +141,51 @@ export async function prepareAutonomousCarouselJob({directory,publicationDate,ha
  try{await writeFile(input,JSON.stringify(board,null,2)+'\n',{flag:'wx'})}catch(e){if(e.code!=='EEXIST')throw e;const old=JSON.parse(await readFile(input,'utf8'));dispatch(old);if(old.tasks.length!==1||old.tasks[0].id!==id||old.tasks[0].execution?.target!=='carousel')throw Error('Existing task differs; preserved unchanged')}
  return {input,contextRoot,output:handoffRoot?resolve(handoffRoot):join(dir,'run'),publicationDate,approved:false,published:false};
 }
+/** A bounded date reserve over the existing per-date queue, not another executor. */
+export async function prepareAutonomousCarouselReserve({directory,startDate,days=5,handoffRoot}={}){
+ if(!Number.isInteger(days)||days<1||days>5)throw Error('Invalid workday reserve length');
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(startDate??''))throw Error('Invalid reserve date');
+ const date=new Date(startDate+'T12:00:00Z');if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==startDate)throw Error('Invalid reserve date');
+ const jobs=[];while(jobs.length<days){const day=date.toISOString().slice(0,10);if(![0,6].includes(date.getUTCDay()))jobs.push(await prepareAutonomousCarouselJob({directory:join(resolve(directory),day),publicationDate:day,handoffRoot}));date.setUTCDate(date.getUTCDate()+1)}
+ return jobs;
+}
+export async function carouselReserveEvidence(job){
+ const board=JSON.parse(await readFile(job.input,'utf8')),task=board.tasks[0];if(task.status!=='DONE')return {ready:false,status:task.status};
+ try{
+  const hash=bytes=>createHash('sha256').update(bytes).digest('hex'),inside=path=>{const rel=relative(job.output,resolve(path));if(rel.startsWith('..')||isAbsolute(rel))throw Error('Export outside handoff root');return resolve(path)};
+  const state=JSON.parse(await readFile(job.input+'.night-state.json','utf8'));let directory=state.active?.taskId===task.id?inside(state.active.directory):null;
+  const legacy=!directory&&/^[a-f0-9-]{36}$/.test(state.runId??'')&&/^[a-f0-9]{64}$/.test(state.productionResultSha256??'');if(legacy)directory=inside(join(job.output,state.runId+'-'+task.id));if(!directory)throw Error('Missing completed job identity');
+  const raw=await readFile(join(directory,'execution.json')),proof=JSON.parse(raw),event=board.history?.findLast(e=>e.taskId===task.id&&e.to==='DONE');
+  let final=proof;if(legacy){const result=await readFile(join(directory,'production-result.json'));if(hash(result)!==state.productionResultSha256)throw Error('Migrated export evidence changed');const value=JSON.parse(result);if(value.approved!==false||value.published!==false)throw Error('Unexpected approval');final={visualStatus:value.status,productionExport:value.productionExport};}
+  if(event?.evidenceVerification?.sha256!==hash(raw)||proof.status!=='PASS'||proof.technicalStatus!=='COMPLETED'||final.visualStatus!=='AUTHOR_REVIEW_REQUIRED')throw Error('Missing completed export evidence');
+  const output=inside(final.productionExport),summary=JSON.parse(await readFile(join(output,'visual-review-summary.json'),'utf8')),qa=JSON.parse(await readFile(join(output,'browser-QA.json'),'utf8'));
+  if(summary.status!=='AUTHOR_REVIEW_REQUIRED'||summary.slidesReviewed!==5||summary.approved!==false||summary.published!==false||qa.previewMatchesExport!==true||qa.paidRequests!==0||!Array.isArray(qa.sha256)||qa.sha256.length!==5)throw Error('Incomplete PNG QA');
+  for(let i=1;i<=5;i++){const file='slide-'+String(i).padStart(2,'0')+'.png',path=join(output,file);if((await stat(path)).size>16*1024*1024)throw Error('Oversized PNG');const bytes=await readFile(path);if(bytes.length<24||bytes.readUInt32BE(16)!==1080||bytes.readUInt32BE(20)!==1350||qa.sha256.find(a=>a.file===file)?.sha256!==hash(bytes))throw Error('Exported PNG changed')}
+  return {ready:true,status:'READY_FOR_AUTHOR_REVIEW',output};
+ }catch(error){return {ready:false,status:'EVIDENCE_MISSING',error:error.message}}
+}
+export async function runAutonomousCarouselReserve({directory,startDate,days=5,handoffRoot=process.env.PERSONA_EDITORIAL_HANDOFF_DIR,maxDurationMs=12*3600000,waitForSlotMs=0,runJob=runNightBatch}={}){
+ if(!Number.isInteger(maxDurationMs)||maxDurationMs<1000||maxDurationMs>12*3600000)throw Error('Invalid reserve duration');
+ const jobs=await prepareAutonomousCarouselReserve({directory,startDate,days,handoffRoot}),started=Date.now(),oldContext=process.env.PERSONA_NIGHT_CONTEXT_DIR;
+ const state={version:1,kind:'EXISTING_PERSONA_PUBLICATION_RESERVE',startDate,startedAt:new Date().toISOString(),status:'RUNNING',readyCount:0,jobs:[],publicationApproved:false};const stateFile=join(resolve(directory),'reserve-'+startDate+'.json');
+ try{await saveNight(stateFile,state);for(const job of jobs){const remaining=maxDurationMs-(Date.now()-started);if(remaining<1000){state.status='TIME_LIMIT';break}process.env.PERSONA_NIGHT_CONTEXT_DIR=job.contextRoot;
+ const before=await carouselReserveEvidence(job);let result;
+ try{result=before.ready||before.status==='EVIDENCE_MISSING'?{status:'FINISHED',results:[],reused:before.ready}:await runJob({input:job.input,output:job.output,maxTasks:1,maxDurationMs:remaining,waitForSlotMs})}catch(error){if(error.code!=='COMMONS_SOURCE_UNAVAILABLE'&&!String(error.message).startsWith('VISUAL_ASSET_MISSING:'))throw error;result={status:'PUBLICATION_BLOCKED',results:[{status:'BLOCKED',reason:error.message}]}}
+ const evidence=await carouselReserveEvidence(job);if(evidence.ready)state.readyCount++;state.jobs.push({publicationDate:job.publicationDate,board:job.input,controllerStatus:result.status,production:evidence,results:result.results,reused:result.reused===true});await saveNight(stateFile,state);
+ if(!['FINISHED','PUBLICATION_BLOCKED'].includes(result.status)){state.status=result.status;break}}
+ if(state.status==='RUNNING')state.status=state.readyCount===jobs.length?'FINISHED':'NEEDS_REVIEW';return state;
+ }catch(error){state.status='FAILED';state.error=error.message;throw error}finally{state.finishedAt=new Date().toISOString();state.elapsedMs=Date.now()-started;if(oldContext===undefined)delete process.env.PERSONA_NIGHT_CONTEXT_DIR;else process.env.PERSONA_NIGHT_CONTEXT_DIR=oldContext;await saveNight(stateFile,state)}
+}
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  const args=process.argv.slice(2),flag=x=>{const i=args.indexOf(x);return i<0?undefined:args[i+1]};
  let input=flag('--input'),output=flag('--output');const limit=flag('--max-tasks'),date=flag('--carousel-date');
+ const reserveDate=flag('--reserve-start');
+ if(reserveDate){try{if(!args.includes('--night')||!output||date||input)throw Error('Reserve requires --night --output ROOT; no separate input/date');const options={directory:output,startDate:reserveDate,days:Number(flag('--reserve-days')??5),handoffRoot:process.env.PERSONA_EDITORIAL_HANDOFF_DIR};const result=args.includes('--prepare-only')?{status:'PREPARED',jobs:await prepareAutonomousCarouselReserve(options)}:await runAutonomousCarouselReserve({...options,maxDurationMs:Number(flag('--max-hours')??12)*3600000,waitForSlotMs:args.includes('--wait-for-slot')?14400000:0});console.log(JSON.stringify(result));if(!['PREPARED','FINISHED','STOPPED'].includes(result.status))process.exitCode=1}catch(error){console.error(error.message);process.exitCode=1}}
+ else {
  if(date){try{if(!args.includes('--night'))throw Error('--carousel-date requires --night');const job=await prepareAutonomousCarouselJob({directory:output,publicationDate:date});input=job.input;output=job.output;process.env.PERSONA_NIGHT_CONTEXT_DIR=job.contextRoot;if(args.includes('--prepare-only')){console.log(JSON.stringify({status:'PREPARED',...job}));process.exit(0)}}catch(e){console.error(e.message);process.exit(2)}}
  if(!input||!output){console.error('Usage: node tools/persona-local-batch.mjs --input BOARD --output NEW_DIRECTORY [--max-tasks 10]');process.exitCode=2}
  else (args.includes('--night')?runNightBatch:runBatch)({input,output,maxTasks:limit===undefined?(date?1:10):Number(limit),...(args.includes('--night')?{resumeFrom:flag('--resume-from'),feedbackFile:flag('--editorial-feedback'),waitForSlotMs:args.includes('--wait-for-slot')?14400000:0}:{})})
   .then(x=>{console.log(JSON.stringify(x));if(!['COMPLETED_WITHIN_LIMIT','FINISHED','STOPPED'].includes(x.status))process.exitCode=1})
   .catch(e=>{console.error(e.message);process.exitCode=1});
+ }
 }
