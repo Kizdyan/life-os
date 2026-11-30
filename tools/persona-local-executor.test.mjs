@@ -4,7 +4,7 @@ import {mkdtemp,readFile,writeFile,rm,mkdir} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {executeLocalTest,validateExecution,preflightProductionReview} from './persona-local-executor.mjs';
+import {executeLocalTest,validateExecution,preflightProductionReview,finishAutonomousCarouselExport} from './persona-local-executor.mjs';
 const task=(id,file,status='READY')=>({id,status,dependsOn:[],priority:'P0',kind:'engineering',title:id,acceptance:'Node test PASS',execution:{type:'node-test',file}});
 
 test('invalid local replies are preserved before validation and correction remains bounded',async()=>{
@@ -75,4 +75,20 @@ test('production preflight verifies local Worker and handoff before inference',a
  assert.equal((await preflightProductionReview('http://127.0.0.1:3000',mock)).status,'PASS');assert.equal(calls,2);
  await assert.rejects(preflightProductionReview('https://remote.invalid',mock),/Local Persona/);assert.equal(calls,2);
  await assert.rejects(preflightProductionReview('http://127.0.0.1:3000',async url=>url.endsWith('/health')?{ok:true,json:async()=>({service:'persona-media-worker',token:'local-test-token'})}:{ok:true,json:async()=>({version:1,status:'NOT_CONFIGURED',items:[]})}),/not configured/);
+});
+
+
+test('real-PNG criticism returns to existing editor once, preserves the original and never grants approval',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'critic-editor-loop-'));const original=join(dir,'11111111-1111-4111-8111-111111111111-TASK');await mkdir(original);let exports=0,edits=0;const packet={status:'UNCONFIRMED_LOCAL_DRAFT',target:'carousel',value:{draft:{publicationDate:'2026-11-30',slides:[]}},approved:false,published:false};await writeFile(join(original,'draft.json'),JSON.stringify(packet));
+ try{const run=()=>finishAutonomousCarouselExport({directory:original,env:{},publicationDate:'2026-11-30',taskId:'TASK',exporter:async active=>{exports++;await mkdir(join(active,'export'));await writeFile(join(active,'export/visual-review-summary.json'),JSON.stringify({status:'NEEDS_REVISION',slidesReviewed:5,approved:false,published:false}));for(let i=1;i<=5;i++)await writeFile(join(active,'export/visual-review-'+i+'.json'),JSON.stringify({scores:{imageRelevance:2},issues:[{severity:'major',observation:'Instrument mismatch',change:'Choose a relevant existing illustration'}]}))},produce:async opts=>{edits++;const f=JSON.parse(await readFile(opts.env.PERSONA_EDITORIAL_FEEDBACK_FILE,'utf8'));assert.ok(f.remarks.some(r=>r.includes('Instrument mismatch')));assert.equal(opts.env.PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR,original);await opts.onEvidence('writer-checkpoint',{directory:original});return packet.value}});
+ const result=await run();assert.equal(exports,2);assert.equal(edits,1);assert.equal(result.status,'NEEDS_REVISION');assert.notEqual(result.productionExport,join(original,'export'));assert.equal(result.approved,false);assert.equal(result.published,false);assert.deepEqual(JSON.parse(await readFile(join(original,'draft.json'),'utf8')),packet);assert.equal(JSON.parse(await readFile(join(original,'production-result.json'),'utf8')).status,'NEEDS_REVISION');
+ }finally{await rm(dir,{recursive:true,force:true})}
+});
+
+
+test('completed real-PNG review needs no corrective model call; incomplete review fails closed',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'critic-review-done-'));let edits=0;
+ try{const exporter=async active=>{await mkdir(join(active,'export'));await writeFile(join(active,'export/visual-review-summary.json'),JSON.stringify({status:'AUTHOR_REVIEW_REQUIRED',slidesReviewed:5,approved:false,published:false}))};const result=await finishAutonomousCarouselExport({directory:dir,taskId:'TASK',publicationDate:'2026-11-30',exporter,produce:async()=>{edits++;throw Error('Must not repeat completed production')}});assert.equal(edits,0);assert.equal(result.status,'AUTHOR_REVIEW_REQUIRED');assert.equal(result.correctionAttempts,0);
+ const invalid=join(dir,'invalid');await mkdir(invalid);await assert.rejects(finishAutonomousCarouselExport({directory:invalid,exporter:async active=>{await mkdir(join(active,'export'));await writeFile(join(active,'export/visual-review-summary.json'),JSON.stringify({status:'AUTHOR_REVIEW_REQUIRED',slidesReviewed:4,approved:false,published:false}))}}),/Incomplete/);
+ }finally{await rm(dir,{recursive:true,force:true})}
 });
