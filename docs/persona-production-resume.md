@@ -18,7 +18,7 @@ Explicit continuation is limited to one task. A completed writer requires an imm
 
 The real-PNG critic resumes per slide using the exact PNG, model/profile, policy and original-reference identities. Conflicting cached opinions fail closed. Every completed opinion is saved before the next request. These are machine recommendations, never author approvals.
 
-Editorial remarks can be passed with `--editorial-feedback PRIVATE_FEEDBACK_JSON` together with an explicit checkpoint continuation. The file must bind the publication date and producer SHA-256, and contain only a `remarks` array. Persona proposes the text changes; Codex never supplies replacement slide text. Changed feedback invalidates only the editorial stage. The source editor retains original production requirements and gets one bounded corrective attempt on invalid proposals. A missing participant role on an autonomous cover is rejected.
+Editorial remarks can be passed with `--editorial-feedback PRIVATE_FEEDBACK_JSON` together with an explicit checkpoint continuation. The file must bind the publication date and producer SHA-256, and contain only a `remarks` array. Persona proposes the changes; Codex never supplies replacement slide text or selects replacement images. A critic-reported image mismatch can be corrected only by selecting an existing ID from the supplied provenance-backed asset catalog; invented assets are rejected. Changed feedback invalidates only the editorial stage. The source editor retains original production requirements and gets one bounded corrective attempt on invalid proposals. A missing participant role on an autonomous cover is rejected.
 
 ## Next publication, without supplying creative material
 
