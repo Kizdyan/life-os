@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import {readFile,readdir,stat,lstat} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {generateLocalDraft,repairSourceNameGlyphs,referenceProviderOptions,localDraftProblems} from './persona-reference-intelligence.mjs';
-import {searchCommonsImages,editorialImageCache} from './persona-carousel-backgrounds.mjs';
+import {searchCommonsImages,editorialImageCache,fetchPublicBytesInBrowser} from './persona-carousel-backgrounds.mjs';
 const API_URL='https://api.perplexity.ai/v1/agent';
 export const FREE_EDITORIAL_FEEDS=['https://www.carterburwell.com/projects/','https://theasc.com/articles'];
 const editorialHosts=new Set(['www.carterburwell.com','carterburwell.com','theasc.com','www.theasc.com']);
@@ -15,10 +15,10 @@ function publicEditorialUrl(value){
  const u=new URL(value);if(u.protocol!=='https:'||!editorialHosts.has(u.hostname)||u.username||u.password||u.port)throw Error('Untrusted editorial source');u.hash='';return u.href;
 }
 const htmlText=s=>s.replace(/<(script|style|nav|header|footer)\b[^>]*>[\s\S]*?<\/\1>/gi,' ').replace(/<[^>]+>/g,' ').replace(/&#(x[0-9a-f]+|\d+);/gi,(_,n)=>{const code=n[0].toLowerCase()==='x'?parseInt(n.slice(1),16):Number(n);return code>0&&code<=0x10ffff?String.fromCodePoint(code):' '}).replace(/&(?:nbsp|amp|quot|apos|lt|gt|ndash|mdash|rsquo|lsquo|rdquo|ldquo);/gi,m=>({'&nbsp;':' ','&amp;':'&','&quot;':'"','&apos;':"'",'&lt;':'<','&gt;':'>','&ndash;':'–','&mdash;':'—','&rsquo;':'’','&lsquo;':'‘','&rdquo;':'”','&ldquo;':'“'}[m.toLowerCase()]??' ')).replace(/\s+/g,' ').trim();
-export async function fetchLocalEditorialPage(url,{fetchImpl=fetch}={}){
- let current=publicEditorialUrl(url);
+export async function fetchLocalEditorialPage(url,{fetchImpl=fetch,env=process.env,browserFetch=fetchPublicBytesInBrowser}={}){
+ let current=publicEditorialUrl(url),retrievalMethod='native-public-source';
  for(let attempt=0;attempt<3;attempt++){
-  const r=await fetchImpl(current,{redirect:'manual',signal:AbortSignal.timeout(15000),headers:{'User-Agent':'PersonaLocalResearch/1.0'}});
+  let r;if(env.PERSONA_PUBLIC_SOURCE_TRANSPORT==='chromium'){const found=await browserFetch(current,{hosts:[...editorialHosts],maxBytes:2*1024*1024,env});current=publicEditorialUrl(found.url);r=new Response(found.bytes,{status:found.status,headers:found.headers});retrievalMethod='chromium-public-source'}else r=await fetchImpl(current,{redirect:'manual',signal:AbortSignal.timeout(15000),headers:{'User-Agent':'PersonaLocalResearch/1.0'}});
   if(r.status>=300&&r.status<400){const location=r.headers.get('location');if(!location)throw Error('Editorial redirect missing');current=publicEditorialUrl(new URL(location,current).href);continue}
   if(!r.ok)throw Error('Editorial source HTTP '+r.status);
   const chunks=[];let size=0;
@@ -26,7 +26,7 @@ export async function fetchLocalEditorialPage(url,{fetchImpl=fetch}={}){
   else {const b=Buffer.from(await r.text());if(b.length>2*1024*1024)throw Error('Editorial source too large');chunks.push(b)}
   const bytes=Buffer.concat(chunks),html=bytes.toString('utf8'),main=/<article\b[^>]*>([\s\S]*?)<\/article>/i.exec(html)?.[1]??/<main\b[^>]*>([\s\S]*?)<\/main>/i.exec(html)?.[1]??html;
   const paragraphs=[...main.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].map(m=>htmlText(m[1])).filter(s=>s.length>50);
-  return {url:current,title:htmlText(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(main)?.[1]??/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]??current).slice(0,220),content:(paragraphs.join('\n')||htmlText(main)).slice(0,12000),html,sha256:createHash('sha256').update(bytes).digest('hex'),fetchedAt:new Date().toISOString()};
+  return {url:current,title:htmlText(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(main)?.[1]??/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]??current).slice(0,220),content:(paragraphs.join('\n')||htmlText(main)).slice(0,12000),html,sha256:createHash('sha256').update(bytes).digest('hex'),fetchedAt:new Date().toISOString(),retrievalMethod};
  }
  throw Error('Too many editorial source redirects');
 }

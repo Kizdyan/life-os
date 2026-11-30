@@ -4,6 +4,20 @@ import {createHash} from 'node:crypto';
 import {join,resolve} from 'node:path';
 import {inflateSync} from 'node:zlib';
 const config=JSON.parse(await readFile(new URL('../config/carousel-backgrounds.json',import.meta.url),'utf8'));
+/** Use the installed browser's network stack for free public sources when the
+ * host resolver is unavailable. No JavaScript, credentials or arbitrary hosts. */
+export async function fetchPublicBytesInBrowser(url,{hosts,maxBytes=2*1024*1024,env=process.env}={}){
+ const allowed=value=>{try{const u=new URL(value);return u.protocol==='https:'&&hosts?.includes(u.hostname)&&!u.username&&!u.password&&!u.port}catch{return false}};
+ if(!allowed(url)||!Array.isArray(hosts)||!hosts.length||maxBytes<1||maxBytes>8*1024*1024)throw Error('Untrusted browser source');
+ if(!env.PERSONA_PLAYWRIGHT_MODULE?.startsWith('file:///')||!env.CHROME_PATH)throw Error('Installed source browser not configured');
+ const {chromium}=await import(env.PERSONA_PLAYWRIGHT_MODULE),browser=await chromium.launch({headless:true,executablePath:env.CHROME_PATH,timeout:15000});
+ const deadline=setTimeout(()=>{void browser.close().catch(()=>{})},20000);
+ try{const context=await browser.newContext({javaScriptEnabled:false,serviceWorkers:'block'}),page=await context.newPage();let documents=0;
+  await context.route('**/*',route=>{const r=route.request();return r.resourceType()==='document'&&allowed(r.url())&&++documents<=3?route.continue():route.abort()});
+  const response=await page.goto(url,{waitUntil:'domcontentloaded',timeout:15000});if(!response||!allowed(response.url()))throw Error('Untrusted browser response');const headers=await response.allHeaders();if(Number(headers['content-length'])>maxBytes)throw Error('Browser source too large');
+  const bytes=await response.body();if(bytes.length>maxBytes)throw Error('Browser source too large');return {bytes,url:response.url(),status:response.status(),headers};
+ }finally{clearTimeout(deadline);await browser.close()}
+}
 export function editorialImageCache(env=process.env){
  if(env.PERSONA_EDITORIAL_IMAGE_CACHE_DIR)return resolve(env.PERSONA_EDITORIAL_IMAGE_CACHE_DIR);
  if(!env.PERSONA_EDITORIAL_HANDOFF_DIR)throw Error('Editorial image cache not configured');
@@ -25,11 +39,11 @@ export function validCommonsAsset(a){
 }
 /** Free source photography, never image generation. Only CC0 / public-domain files;
  * author review of source, suitability and other rights remains mandatory. */
-export async function searchCommonsImages(query,{cache,fetchImpl=fetch,onSearchEvidence=async()=>{}}={}){
+export async function searchCommonsImages(query,{cache,fetchImpl=fetch,onSearchEvidence=async()=>{},env=process.env,browserFetch=fetchPublicBytesInBrowser}={}){
  if(typeof query!=='string'||!query.trim()||query.length>160||/[\x00-\x1f]/.test(query))throw Error('Invalid Commons query');
  if(!cache)throw Error('Editorial image cache not configured');
  const options=()=>({redirect:'error',signal:AbortSignal.timeout(20000),headers:{'User-Agent':'PersonaEditorial/1.0 (source-backed draft review)'}});
- const request=async url=>{try{return await fetchImpl(url,options())}catch{throw Object.assign(Error('COMMONS_SOURCE_UNAVAILABLE: public image source request failed; no paid fallback'),{code:'COMMONS_SOURCE_UNAVAILABLE'})}};
+ const request=async url=>{try{if(env.PERSONA_PUBLIC_SOURCE_TRANSPORT==='chromium'){const found=await browserFetch(url,{hosts:['commons.wikimedia.org','upload.wikimedia.org'],maxBytes:8*1024*1024,env});return new Response(found.bytes,{status:found.status,headers:found.headers})}return await fetchImpl(url,options())}catch{throw Object.assign(Error('COMMONS_SOURCE_UNAVAILABLE: public image source request failed; no paid fallback'),{code:'COMMONS_SOURCE_UNAVAILABLE'})}};
  const assets=[];await mkdir(cache,{recursive:true});
  // Commons AND-search often finds nothing for a full photographic brief. Keep
  // model-chosen subject terms; remove only generic shot/style modifiers once.

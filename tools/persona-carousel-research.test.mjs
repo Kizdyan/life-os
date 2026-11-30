@@ -266,3 +266,10 @@ test('completed image query checkpoint resumes without another model call and re
  const opts={model:'local',profile:{},env:{PERSONA_EDITORIAL_HANDOFF_DIR:dir,PERSONA_IMAGE_QUERY_RECOVERY_DIR:dir},editorialFeedback:feedback,generate:async()=>{throw Error('Repeated model inference')},search:async()=>[{id:'commons-fixture',title:'Actual',description:'Metadata'}]};await discoverCarouselImages(report,{visualAssets:[]},[0],opts);await assert.rejects(discoverCarouselImages(report,{visualAssets:[]},[0],{...opts,editorialFeedback:'different'}),/checkpoint/i);
  }finally{await rm(dir,{recursive:true,force:true})}
 });
+
+test('configured browser transport preserves actual source bytes and provenance without a paid request',async()=>{
+ const {fetchLocalEditorialPage}=await import('./persona-carousel-research.mjs');let browserCalls=0,nativeCalls=0;
+ const source=await fetchLocalEditorialPage('https://www.carterburwell.com/projects/example/',{env:{PERSONA_PUBLIC_SOURCE_TRANSPORT:'chromium'},fetchImpl:async()=>{nativeCalls++;throw Error('DNS unavailable')},browserFetch:async(url)=>{browserCalls++;return {bytes:Buffer.from('<title>Actual source</title><article><p>'+('Real primary evidence. '.repeat(60))+'</p></article>'),url,status:200,headers:{}}}});
+ assert.equal(browserCalls,1);assert.equal(nativeCalls,0);assert.equal(source.retrievalMethod,'chromium-public-source');assert.match(source.sha256,/^[a-f0-9]{64}$/);assert.ok(source.content.includes('Real primary evidence'));
+ await assert.rejects(fetchLocalEditorialPage('https://private.invalid/',{env:{PERSONA_PUBLIC_SOURCE_TRANSPORT:'chromium'},browserFetch:async()=>{throw Error('should not run')}}),/Untrusted/);
+});
