@@ -1,16 +1,16 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {generatePersonaCarouselResearch,discoverLocalEditorialSources,generateAutonomousLocalCarousel} from './persona-carousel-research.mjs';
+import {generatePersonaCarouselResearch,discoverLocalEditorialSources,generateAutonomousLocalCarousel,reviewLocalCarouselSources,loadLocalPublicationHistory} from './persona-carousel-research.mjs';
 import {createPersonaMediaWorker} from './persona-media-worker.mjs';
 const u1='https://www.filmexample.org/interview';
 test('autonomous local route lets the model choose after actual discovery/history and never calls a paid provider',async()=>{
  const source={url:'https://theasc.com/articles/new-film',title:'Test Film interview',content:'Production evidence '.repeat(200),sha256:'a'.repeat(64)},seen=[],evidence=[];
  const topic={title:'Новая история',angle:'Профессиональная история',workTitle:'Тестовый фильм',originalWorkTitle:'Test Film',sourceUrls:[source.url]};
- const result=await generateAutonomousLocalCarousel({publicationDate:'2026-11-30',env:{PERSONA_CAROUSEL_VISION_MODEL:'test-local',PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:11435'},historyLoader:async()=>({entries:[{text:'Предыдущий пост'}],reserved:[],previousUrls:[],sourceSha256:'b'.repeat(64)}),discover:async()=>({sources:[source]}),onEvidence:async(n,v)=>evidence.push(n),generate:async(prompt,model,options)=>{const context=JSON.parse(prompt);seen.push(context);return options.target==='topics'?{draft:{topics:[topic]}}:{draft:{title:'Выбрано самой моделью'},readiness:{content:'AUTHOR_REVIEW_REQUIRED'}}}});
- assert.equal(seen.length,2);assert.equal(seen[0].input.history[0].text,'Предыдущий пост');assert.equal(seen[1].input.selectedTopic.title,topic.title);assert.equal(seen[1].sources[0].content,source.content);assert.ok(seen[1].visualAssets.some(a=>a.id==='library-piano-key'));assert.equal(result.autonomy.paidCalls,0);assert.equal(result.draft.publicationDate,'2026-11-30');assert.ok(evidence.includes('discovered-sources'));
+ const result=await generateAutonomousLocalCarousel({publicationDate:'2026-11-30',sourceReviewer:async(report,context)=>({report,review:{},changes:[],scope:'test-only'}),env:{PERSONA_CAROUSEL_VISION_MODEL:'test-local',PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:11435'},historyLoader:async()=>({entries:[{text:'Предыдущий пост'}],reserved:[],previousUrls:[],sourceSha256:'b'.repeat(64)}),discover:async()=>({sources:[source]}),onEvidence:async(n,v)=>evidence.push(n),generate:async(prompt,model,options)=>{const context=JSON.parse(prompt);seen.push(context);return options.target==='topics'?{draft:{topics:[topic]}}:{draft:{title:'Выбрано самой моделью'},readiness:{content:'AUTHOR_REVIEW_REQUIRED'}}}});
+ assert.equal(seen.length,2);assert.equal(seen[0].input.history[0].text,'Предыдущий пост');assert.equal(seen[1].input.selectedTopic.title,topic.title);assert.equal(seen[1].sources[0].content,source.content);assert.ok(seen[1].visualAssets.some(a=>a.id==='library-piano-key'));assert.equal(result.autonomy.paidCalls,0);assert.equal(result.draft.publicationDate,'2026-11-30');assert.ok(evidence.includes('discovered-sources'));assert.ok(evidence.includes('source-editorial-review'));
 });
 test('free discovery reads actual allowed articles, records hashes and excludes previous source URLs',async()=>{
  const calls=[],fetchImpl=async url=>{calls.push(url);return new Response(url.endsWith('/articles')?'<a href="/articles/previous">Previous</a><a href = "/articles/new-film">New film</a>':'<title>Film interview</title><article><p>'+('Interview evidence from the actual page. '.repeat(30))+'</p></article>',{status:200})};
@@ -183,7 +183,56 @@ test('recovers actual saved selection without repeating research or inference an
   await writeFile(join(dir,'publication-history.json'),JSON.stringify({entries:[{text:'Old post'}],reserved:[]}));
   await writeFile(join(dir,'discovered-sources.json'),JSON.stringify({sources:[source]}));
   await writeFile(join(dir,'topic-response.json'),JSON.stringify({model:'test-local',approved:false,published:false,response:{done_reason:'stop',message:{content:JSON.stringify(selection)}}}));
-  await generateAutonomousLocalCarousel({publicationDate:'2026-11-30',env:{PERSONA_PRODUCTION_RECOVERY_DIR:dir,PERSONA_CAROUSEL_VISION_MODEL:'test-local',PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:11435'},historyLoader:async()=>{throw Error('Must not reload')},discover:async()=>{throw Error('Must not repeat')},generate:async(prompt,model,options)=>{calls++;assert.equal(options.target,'carousel');assert.equal(JSON.parse(prompt).input.selectedTopic.workTitle,'Test Film');return {draft:{title:'Production'},readiness:{content:'AUTHOR_REVIEW_REQUIRED'}}}});
+  await generateAutonomousLocalCarousel({publicationDate:'2026-11-30',sourceReviewer:async(report,context)=>({report,review:{},changes:[],scope:'test-only'}),env:{PERSONA_PRODUCTION_RECOVERY_DIR:dir,PERSONA_CAROUSEL_VISION_MODEL:'test-local',PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:11435'},historyLoader:async()=>{throw Error('Must not reload')},discover:async()=>{throw Error('Must not repeat')},generate:async(prompt,model,options)=>{calls++;assert.equal(options.target,'carousel');assert.equal(JSON.parse(prompt).input.selectedTopic.workTitle,'Test Film');return {draft:{title:'Production'},readiness:{content:'AUTHOR_REVIEW_REQUIRED'}}}});
   assert.equal(calls,1);
  }finally{await rm(dir,{recursive:true,force:true})}
+});
+
+test('source/editorial pass applies only bounded model text patches and preserves assets, citations and originals',async()=>{
+ const context={task:'Keep participant context',sources:[{url:'https://theasc.com/articles/source',content:'The composer wrote a score. Another actual paragraph.'}],visualAssets:[1,2,3,4,5].map(i=>({id:'asset-'+i}))};
+ const report={summary:'Draft',findings:[],nextActions:[],draft:{title:'История',angle:'Ремесло',caption:'Подпись.',musicProposal:'Права неизвестны.',slides:[1,2,3,4,5].map(i=>({headline:'Факт '+i,body:'Пояснение.',sourceUrls:[context.sources[0].url],assetId:'asset-'+i}))}},before=JSON.stringify(report);
+ const patch={path:'slides.0.headline',original:'Факт 1',value:'Конкретный факт',reason:'Уточнение по первоисточнику',sourceParagraph:0};
+ const options={model:'local',localInference:{},generate:async(prompt,model,options)=>{assert.equal(options.target,'source-check');assert.ok(JSON.parse(prompt).sources[0].text.includes('composer'));assert.equal(JSON.parse(prompt).input.productionRequirements,context.task);assert.ok(Object.hasOwn(JSON.parse(prompt).input,'editorialFeedback'));return {draft:{status:'REVISION_PROPOSED',patches:[patch]}}}};
+ const result=await reviewLocalCarouselSources(report,context,options);assert.equal(result.report.draft.slides[0].headline,patch.value);assert.equal(JSON.stringify(report),before);assert.equal(result.approved,false);assert.deepEqual(result.report.draft.slides.slice(1),report.draft.slides.slice(1));
+ await assert.rejects(reviewLocalCarouselSources(report,context,{...options,generate:async()=>({draft:{status:'REVISION_PROPOSED',patches:[{...patch,path:'approvals.content'}]}})}),/correction/);
+ await assert.rejects(reviewLocalCarouselSources(report,context,{...options,generate:async()=>({draft:{status:'REVISION_PROPOSED',patches:[{...patch,original:'Not current copy'}]}})}),/match/);
+});
+
+test('completed writer and completed editorial stage resume without repeating completed model work',async()=>{
+ const {createHash}=await import('node:crypto'),hash=v=>createHash('sha256').update(typeof v==='string'?v:JSON.stringify(v)).digest('hex');
+ const dir=await mkdtemp(join(tmpdir(),'writer-stage-resume-'));let reviews=0;const saved={};
+ try{
+  const source={url:'https://theasc.com/articles/fixture',content:'Actual fixture evidence.'},context={input:{autonomous:true,publicationDate:'2026-11-30',selectedTopic:{workTitle:'Film'}},sources:[source],visualAssets:[1,2,3,4,5].map(i=>({id:'asset-'+i}))};
+  const report={draft:{title:'Fixture',angle:'Fixture angle',caption:'Fixture caption.',musicProposal:'Rights unknown.',publicationDate:'2026-11-30',slides:[1,2,3,4,5].map(i=>({headline:i===1?'Film':'Detail '+i,body:'Complete detail.',sourceUrls:[source.url],assetId:'asset-'+i})),grounding:[1,2,3,4,5].map(index=>({index,sourceUrl:source.url,quote:'Actual fixture'}))},readiness:{content:'AUTHOR_REVIEW_REQUIRED'}};
+  await writeFile(join(dir,'autonomous-context.json'),JSON.stringify(context));await writeFile(join(dir,'writer-result.json'),JSON.stringify(report));await writeFile(join(dir,'writer-stage.json'),JSON.stringify({kind:'LOCAL_WRITER_STAGE',status:'COMPLETED',reportSha256:hash(report),approved:false,published:false}));
+  const options={publicationDate:'2026-11-30',env:{PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR:dir,PERSONA_CAROUSEL_VISION_MODEL:'local',PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:11435'},generate:async()=>{throw Error('Must not repeat writer')},historyLoader:async()=>{throw Error('Must not reload history')},discover:async()=>{throw Error('Must not repeat research')},sourceReviewer:async report=>{reviews++;return {report,review:{summary:'Checked'},changes:[],scope:'SAME_MODEL'}},onEvidence:async(n,v)=>{saved[n]=v}};
+  const result=await generateAutonomousLocalCarousel(options);assert.equal(reviews,1);assert.equal(result.sourceEditorialReview.completed,true);
+  const completed=join(dir,'completed');await mkdir(completed);const raw=JSON.stringify({status:'UNCONFIRMED_LOCAL_DRAFT',target:'carousel',value:result,approved:false,published:false});
+  await writeFile(join(completed,'draft.json'),raw);await writeFile(join(completed,'execution.json'),JSON.stringify({kind:'LOCAL_UNCONFIRMED_DRAFT',status:'PASS',stdout:JSON.stringify(result),artifacts:[{path:'draft.json',sha256:hash(raw)}]}));await writeFile(join(completed,'autonomous-context.json'),JSON.stringify(context));await writeFile(join(completed,'source-editorial-review.json'),JSON.stringify(saved['source-editorial-review']));
+  const again=await generateAutonomousLocalCarousel({...options,env:{...options.env,PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR:completed},sourceReviewer:async()=>{throw Error('Must not repeat finished editorial review')}});assert.equal(again.sourceEditorialReview.completed,true);assert.equal(reviews,1);
+  const feedbackPath=join(dir,'feedback.json');await writeFile(feedbackPath,JSON.stringify({producerSha256:hash(raw),publicationDate:'2026-11-30',remarks:['Clarify professional context using the actual source.']}));
+  const feedbackOptions={...options,env:{...options.env,PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR:completed,PERSONA_EDITORIAL_FEEDBACK_FILE:feedbackPath},sourceReviewer:async(value,ctx,opts)=>{reviews++;assert.match(opts.editorialFeedback,/Clarify professional/);if(reviews===2)throw Error('SOURCE_COVER_CONTEXT: restore participant role');return {report:value,review:{summary:'Remarks checked'},changes:[],scope:'SAME_MODEL'}}};
+  await generateAutonomousLocalCarousel(feedbackOptions);assert.equal(reviews,3,'new remarks invalidate only editorial stage; invalid proposal has one bounded retry');
+  await writeFile(feedbackPath,JSON.stringify({producerSha256:'0'.repeat(64),publicationDate:'2026-11-30',remarks:['Clarify context.']}));await assert.rejects(generateAutonomousLocalCarousel(feedbackOptions),/feedback does not match/);assert.equal(reviews,3);
+  await writeFile(join(dir,'writer-result.json'),JSON.stringify({...report,summary:'Tampered'}));await assert.rejects(generateAutonomousLocalCarousel(options),/checkpoint/);assert.equal(reviews,3);
+ }finally{await rm(dir,{recursive:true,force:true})}
+});
+
+test('pending verified production excludes duplicate topics without becoming publication history',async()=>{
+ const {createHash}=await import('node:crypto'),dir=await mkdtemp(join(tmpdir(),'production-history-'));
+ try{const input=join(dir,'published.json');await writeFile(input,JSON.stringify({posts:[{status:'PUBLISHED',text:'Prior actual post'}]}));const run=join(dir,'jobs','20261130','run','11111111-1111-4111-8111-111111111111-TASK');await mkdir(run,{recursive:true});const raw=JSON.stringify({status:'UNCONFIRMED_LOCAL_DRAFT',approved:false,published:false,value:{draft:{title:'Fixture reserved unique topic',slides:[{sourceUrls:['https://theasc.com/articles/reserved-film']}]}}});await writeFile(join(run,'draft.json'),raw);await writeFile(join(run,'execution.json'),JSON.stringify({status:'PASS',kind:'LOCAL_UNCONFIRMED_DRAFT',artifacts:[{path:'draft.json',sha256:createHash('sha256').update(raw).digest('hex')}]}));
+ const result=await loadLocalPublicationHistory(input,{productionRoot:join(dir,'jobs')});assert.ok(result.reserved.includes('Fixture reserved unique topic'));assert.ok(result.previousUrls.includes('https://theasc.com/articles/reserved-film'));assert.equal(result.entries.length,1);assert.equal(result.entries[0].text,'Prior actual post');
+ await writeFile(join(run,'draft.json'),raw+' ');const changed=await loadLocalPublicationHistory(input,{productionRoot:join(dir,'jobs')});assert.ok(!changed.reserved.includes('Fixture reserved unique topic'));
+ }finally{await rm(dir,{recursive:true,force:true})}
+});
+
+test('unused saved actual source can be reused with its original fetch time without network',async()=>{
+ let calls=0;const cached={url:'https://theasc.com/articles/unused',title:'Actual source',content:'Actual fetched paragraph. '.repeat(60),sha256:'a'.repeat(64),fetchedAt:new Date().toISOString()};
+ const result=await discoverLocalEditorialSources({cachedSources:[cached],fetchImpl:async()=>{calls++;throw Error('Network should not be needed')}});assert.equal(calls,0);assert.equal(result.cache.hit,true);assert.equal(result.sources[0].fetchedAt,cached.fetchedAt);assert.equal(result.approved,false);
+ await assert.rejects(discoverLocalEditorialSources({cachedSources:[cached],previousUrls:[cached.url],fetchImpl:async()=>{calls++;throw Error('Unavailable')}}),/No actual/);assert.ok(calls>0,'used sources cannot be recycled as a new story');
+});
+
+test('source editorial corrections cannot remove participant context from an autonomous cover',async()=>{
+ const context={input:{autonomous:true},sources:[{url:'https://theasc.com/articles/source',content:'The composer wrote the score.'}],visualAssets:[]},report={draft:{slides:[{headline:'Film',body:'Композитор объясняет приём.'}]}};
+ await assert.rejects(reviewLocalCarouselSources(report,context,{model:'local',localInference:{},editorialFeedback:'Keep source-supported professional context',generate:async()=>({draft:{status:'REVISION_PROPOSED',patches:[{path:'slides.0.body',original:'Композитор объясняет приём.',value:'Важны чувства героев.',reason:'Proposed change',sourceParagraph:0}]}})}),/SOURCE_COVER_CONTEXT/);assert.equal(report.draft.slides[0].body,'Композитор объясняет приём.');
 });

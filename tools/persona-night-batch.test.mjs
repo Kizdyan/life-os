@@ -72,3 +72,10 @@ test('infrastructure failure records a failed night checkpoint instead of stale 
  assert.equal(saved.status,'FAILED');assert.match(saved.error,/Invalid stop marker/);assert.equal(saved.publicationApproved,false);
  assert.equal(JSON.parse(await readFile(input,'utf8')).revision,0);
 });
+
+test('explicit checkpoint continuation is bounded to one task',async()=>{await assert.rejects(batch.runNightBatch({input:'unused',output:'unused',maxTasks:2,resumeFrom:'saved'}),/exactly one task/)});
+
+test('busy production slot wait is bounded and never modifies a queued task',async()=>{
+ const {lockProductionSchedule}=await import('./persona_orchestrator.mjs'),{mkdir,unlink}=await import('node:fs/promises'),dir=await mkdtemp(join(tmpdir(),'night-slot-')),input=join(dir,'board.json'),output=join(dir,'run');await mkdir(output);const raw=JSON.stringify({schemaVersion:1,revision:0,tasks:[task('WAIT')]});await writeFile(input,raw);const lockFile=join(output,'.night.lock'),handle=await lockProductionSchedule(lockFile);
+ try{const start=Date.now();await assert.rejects(batch.runNightBatch({input,output,maxTasks:1,waitForSlotMs:50,resourceProbe:async()=>{throw Error('Must not start while busy')}}),/locked/);assert.ok(Date.now()-start>=40);assert.equal(await readFile(input,'utf8'),raw)}finally{await handle.close();await unlink(lockFile)}
+});

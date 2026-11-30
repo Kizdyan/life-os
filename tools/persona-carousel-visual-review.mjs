@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {readFile,writeFile} from 'node:fs/promises';
 import {pickVision} from './persona-yandex-start.mjs';
 import {retrieveReferenceFrames,retrieveApprovedCreamReferences,validateLocalInferenceProfile,probeReferenceHeadroom,boundedLocalRequest} from './persona-reference-intelligence.mjs';
 const OLLAMA='http://127.0.0.1:11434';
@@ -44,4 +45,18 @@ export async function reviewCarouselVisual({request,model,referenceCache,fetchIm
  const opinion=validateVisualOpinion(JSON.parse((await response.json()).message.content));
  const needsRevision=Object.values(opinion.scores).some(s=>s<=2)||opinion.issues.some(i=>i.severity==='major');
  return {version:1,...(input.styleContract==='cream-editorial-v1'?{reviewPolicyVersion:'cream-actual-reference-v2'}:{}),provider:'ollama-local',model:selected,scope:'single-rendered-slide',sha256:input.sha256,index:input.index,status:needsRevision?'REVISION_SUGGESTED':'AUTHOR_REVIEW_REQUIRED',approved:false,published:false,referenceEvidence:referenceEvidence.map(r=>({assetSha256:r.assetSha256,frameSha256:r.frameSha256,timeSec:r.timeSec,model:r.model,preference:r.preference,...(r.referenceId?{referenceId:r.referenceId}:{})})),...opinion};
+}
+
+/** Resume the existing critic per exact PNG/model/policy/reference set. Never overwrites a conflicting receipt. */
+export async function reviewCarouselVisualCached({cacheFile,reuseFrom,review=reviewCarouselVisual,...options}){
+ const input=normalizeVisualReviewRequest(options.request);
+ if(input.styleContract!=='cream-editorial-v1'||!options.model)throw Error('Explicit Cream critic profile required');
+ const refs=await retrieveApprovedCreamReferences({cache:options.referenceCache,index:input.index,total:input.total});
+ const evidence=rows=>rows.map(r=>({assetSha256:r.assetSha256,frameSha256:r.frameSha256,referenceId:r.referenceId,preference:r.preference}));
+ const expected=evidence(refs),key=createHash('sha256').update(JSON.stringify({sha256:input.sha256,index:input.index,total:input.total,model:options.model,profile:options.localInference,policy:'cream-actual-reference-v2',references:expected})).digest('hex');
+ const validate=row=>{const {cacheKey,opinionSha256,...body}=row;validateVisualOpinion(body);if(opinionSha256!==createHash('sha256').update(JSON.stringify(body)).digest('hex')||row.cacheKey!==key||row.sha256!==input.sha256||row.index!==input.index||row.model!==options.model||row.provider!=='ollama-local'||row.approved!==false||row.published!==false||JSON.stringify(evidence(row.referenceEvidence??[]))!==JSON.stringify(expected))throw Error('Cached critic receipt changed or mismatched; preserved');return row};
+ try{return validate(JSON.parse(await readFile(cacheFile,'utf8')))}catch(e){if(e.code!=='ENOENT')throw e}
+ if(reuseFrom){try{const old=JSON.parse(await readFile(reuseFrom,'utf8'));if(old.cacheKey===key){const reused=validate(old);await writeFile(cacheFile,JSON.stringify(reused,null,2)+'\n',{flag:'wx'});return reused}}catch(e){if(e.code!=='ENOENT'&&!(e instanceof SyntaxError))throw e}}
+ const body=await review(options),result=validate({...body,cacheKey:key,opinionSha256:createHash('sha256').update(JSON.stringify(body)).digest('hex')});
+ await writeFile(cacheFile,JSON.stringify(result,null,2)+'\n',{flag:'wx'});return result;
 }

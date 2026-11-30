@@ -4,7 +4,7 @@ import {mkdtemp,readFile,writeFile,rm,mkdir} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {executeLocalTest,validateExecution} from './persona-local-executor.mjs';
+import {executeLocalTest,validateExecution,preflightProductionReview} from './persona-local-executor.mjs';
 const task=(id,file,status='READY')=>({id,status,dependsOn:[],priority:'P0',kind:'engineering',title:id,acceptance:'Node test PASS',execution:{type:'node-test',file}});
 
 test('invalid local replies are preserved before validation and correction remains bounded',async()=>{
@@ -68,4 +68,11 @@ test('executor refuses stale revisions and blocked tasks without side effects',a
   await assert.rejects(executeLocalTest({input,id:'X',output:join(dir,'out2'),expectedRevision:1}),/Revision/);
   assert.equal(JSON.parse(await readFile(input,'utf8')).revision,0);
  }finally{await rm(dir,{recursive:true,force:true})}
+});
+
+test('production preflight verifies local Worker and handoff before inference',async()=>{
+ let calls=0;const mock=async(url,options)=>{calls++;if(url.endsWith('/health'))return {ok:true,json:async()=>({service:'persona-media-worker',token:'local-test-token'})};assert.equal(options.headers['X-Persona-Worker-Token'],'local-test-token');return {ok:true,json:async()=>({version:1,status:'READ_ONLY',items:[]})}};
+ assert.equal((await preflightProductionReview('http://127.0.0.1:3000',mock)).status,'PASS');assert.equal(calls,2);
+ await assert.rejects(preflightProductionReview('https://remote.invalid',mock),/Local Persona/);assert.equal(calls,2);
+ await assert.rejects(preflightProductionReview('http://127.0.0.1:3000',async url=>url.endsWith('/health')?{ok:true,json:async()=>({service:'persona-media-worker',token:'local-test-token'})}:{ok:true,json:async()=>({version:1,status:'NOT_CONFIGURED',items:[]})}),/not configured/);
 });

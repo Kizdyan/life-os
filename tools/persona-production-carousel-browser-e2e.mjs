@@ -11,10 +11,12 @@ const revision=process.env.PERSONA_PRODUCTION_REVISION||'v1';
 assert.ok(['v1','v2a','v2b','v3'].includes(revision));
 const draftId=revision==='v3'?'carousel-fridge-hum-v3':revision==='v1'?'carousel-fridge-hum':'carousel-fridge-hum-v2'+(revision==='v2b'?'-hook-b':'');
 await mkdir(out,{recursive:true});
+let productionDate;
 if(process.env.PERSONA_PRODUCTION_HANDOFF_ID){
  const {localDraftProblems}=await import('./persona-reference-intelligence.mjs');
  const producer=JSON.parse(await readFile(join(out,'../draft.json'),'utf8'));
  const evidence=JSON.parse(await readFile(join(out,'../autonomous-context.json'),'utf8'));
+ productionDate=producer.value?.draft?.publicationDate;assert.match(productionDate??'',/^\d{4}-\d{2}-\d{2}$/);assert.equal(evidence.input?.publicationDate,productionDate);
  const problems=localDraftProblems(producer.value,'carousel',evidence);
  await writeFile(join(out,'source-copy-validation.json'),JSON.stringify({problems,authorApproved:false},null,2)+'\n');
  assert.deepEqual(problems,[],'Producer copy requires source/typography correction before Canvas export');
@@ -37,22 +39,24 @@ if(process.env.PERSONA_PRODUCTION_HANDOFF_ID){
   await context.route(/https:\/\/(api\.openai\.com|api\.perplexity\.ai|openrouter\.ai)\//,r=>{paidRequests++;return r.abort()});
   const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base.origin+'/#persona',{waitUntil:'domcontentloaded'});
-  await page.getByTestId('open-carousel-fridge-hum').click({timeout:15000});
+  // Import from the Desk list; opening an archive draft asynchronously closes this list.
+  await page.getByTestId('persona-editorial-studio').waitFor();
   const panel=page.getByTestId('editorial-research-import');await panel.locator('summary').click();
   await panel.getByRole('button',{name:'Получить результаты производства',exact:true}).click();
   const row=panel.locator('[data-handoff-id="'+id+'"]');await row.waitFor({timeout:20000});
   await row.getByRole('button',{name:'Открыть в редакторе',exact:true}).click();
   const editor=page.getByTestId('persona-editorial-studio');
+  await editor.getByTestId('editorial-post-workflow').waitFor();
   const ready=page.waitForEvent('download',{timeout:90000});
   await editor.getByRole('button',{name:'Скачать черновик для проверки',exact:true}).click();
-  const zip=join(out,'publication-20261130-DRAFT.zip');await(await ready).saveAs(zip);
+  const zip=join(out,'publication-'+productionDate.replace(/-/g,'')+'-DRAFT.zip');await(await ready).saveAs(zip);
   const files=unzip(await readFile(zip)),pngs=files.filter(f=>/^slide-\d\d\.png$/.test(f.name));
   assert.equal(pngs.length,5);
   const permitted=/^(slide-\d\d\.png|caption\.txt|contact-sheet\.png|draft\.json|review-manifest\.json|research-sources\.json|image-provenance\.json|music-proposal\.txt|source-evidence\.json)$/;
   for(const f of files){if(!permitted.test(f.name))continue;await writeFile(join(out,f.name),f.bytes)}
   for(const p of pngs){assert.equal(p.bytes.readUInt32BE(16),1080);assert.equal(p.bytes.readUInt32BE(20),1350)}
   const post=JSON.parse(files.find(f=>f.name==='draft.json').bytes),manifest=JSON.parse(files.find(f=>f.name==='review-manifest.json').bytes);
-  assert.equal(post.research.production.id,id);assert.equal(post.scheduledDate,'2026-11-30');
+  assert.equal(post.research.production.id,id);assert.equal(post.scheduledDate,productionDate);
   assert.equal(post.compositionPreset,'cream-editorial-v1');assert.equal(manifest.publicationAllowed,false);
   for(const key of ['topic','content','design','textApproved','designApproved'])assert.ok(post.approvals[key]===false||post.approvals[key]===undefined);
   assert.ok((post.approvals.checklist??[]).every(v=>v===false));
@@ -67,18 +71,20 @@ if(process.env.PERSONA_PRODUCTION_HANDOFF_ID){
   const mobile=await page.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:innerWidth}));
   assert.ok(mobile.width<=mobile.viewport+2,JSON.stringify(mobile));
   await page.screenshot({path:join(out,'mobile-persona-draft.png'),fullPage:true});
-  await writeFile(join(out,'browser-QA.json'),JSON.stringify({handoffId:id,slides:5,pngSize:'1080x1350',previewMatchesExport:true,paidRequests,authorApprovalsUnchanged:true,publicationBlocked:true,mobile,sha256:pngs.map(f=>({file:f.name,sha256:hash(f.bytes)}))},null,2)+'\n');
+  await writeFile(join(out,'browser-QA.json'),JSON.stringify({handoffId:id,publicationDate:productionDate,slides:5,pngSize:'1080x1350',previewMatchesExport:true,paidRequests,authorApprovalsUnchanged:true,publicationBlocked:true,mobile,sha256:pngs.map(f=>({file:f.name,sha256:hash(f.bytes)}))},null,2)+'\n');
   // Use Persona's existing real-PNG critic with the author's actual reference bank.
   if(process.env.PERSONA_PRODUCTION_VISUAL_REVIEW==='1'){
-  const opinions=[],pendingReviews=[];
-  page.on('response',response=>{if(!response.url().endsWith('/carousel-visual-review')||response.request().method()!=='POST')return;pendingReviews.push((async()=>{try{const opinion=await response.json();if(opinion.provider==='ollama-local'){opinions.push(opinion);await writeFile(join(out,'visual-review-'+opinion.index+'.json'),JSON.stringify(opinion,null,2)+'\n')}}catch{}})())});
-  const critic=page.getByTestId('persona-carousel-visual-review');
-  await critic.getByRole('button',{name:'Проверить оформление',exact:true}).click();
-  await page.waitForFunction(()=>{const s=document.querySelector('[data-testid="persona-carousel-visual-review"]');return s&&(/Проверено 5 из 5.*(?:Предложены правки|Требуется авторская оценка)/s.test(s.textContent)||Boolean(s.querySelector('[role="alert"]')))},null,{timeout:2300000});
-  await Promise.all(pendingReviews);
-  const criticText=await critic.innerText();
-  await writeFile(join(out,'visual-review-summary.json'),JSON.stringify({status:opinions.length===5?(opinions.some(o=>o.status==='REVISION_SUGGESTED')?'NEEDS_REVISION':'AUTHOR_REVIEW_REQUIRED'):'BLOCKED',slidesReviewed:opinions.length,approved:false,published:false,observations:criticText},null,2)+'\n');
-  assert.equal(opinions.length,5,'Visual critic incomplete: '+criticText);
+  const {reviewCarouselVisualCached}=await import('./persona-carousel-visual-review.mjs');
+  const {referenceProviderOptions}=await import('./persona-reference-intelligence.mjs');
+  let previousExport;try{previousExport=join(JSON.parse(await readFile(join(out,'../writer-checkpoint.json'),'utf8')).directory,'export')}catch(error){if(error.code!=='ENOENT')throw error}
+  const opinions=[];
+  try{
+   for(let i=0;i<pngs.length;i++){
+    opinions.push(await reviewCarouselVisualCached({cacheFile:join(out,'visual-review-'+(i+1)+'.json'),reuseFrom:previousExport?join(previousExport,'visual-review-'+(i+1)+'.json'):undefined,request:{topic:post.topic,text:post.slides[i].text,index:i+1,total:pngs.length,png:pngs[i].bytes.toString('base64'),sha256:hash(pngs[i].bytes),styleContract:'cream-editorial-v1'},model:process.env.PERSONA_CAROUSEL_VISION_MODEL,referenceCache:process.env.PERSONA_YANDEX_CACHE_DIR,localInference:referenceProviderOptions()}));
+    await writeFile(join(out,'visual-review-progress.json'),JSON.stringify({completed:opinions.length,total:pngs.length,approved:false,published:false},null,2)+'\n');
+   }
+  }catch(error){await writeFile(join(out,'visual-review-summary.json'),JSON.stringify({status:'BLOCKED',slidesReviewed:opinions.length,error:error.message,approved:false,published:false},null,2)+'\n');throw error}
+  await writeFile(join(out,'visual-review-summary.json'),JSON.stringify({status:opinions.some(o=>o.status==='REVISION_SUGGESTED')?'NEEDS_REVISION':'AUTHOR_REVIEW_REQUIRED',slidesReviewed:opinions.length,approved:false,published:false},null,2)+'\n');
   }
   await context.close();console.log('PERSONA_AUTONOMOUS_EXPORT_PASS');
  }finally{await browser.close()}

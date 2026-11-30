@@ -4,9 +4,9 @@
  * only a draft: web-search provenance does not independently verify each claim.
  */
 import {createHash} from 'node:crypto';
-import {readFile,readdir,stat} from 'node:fs/promises';
-import {resolve} from 'node:path';
-import {generateLocalDraft,referenceProviderOptions} from './persona-reference-intelligence.mjs';
+import {readFile,readdir,stat,lstat} from 'node:fs/promises';
+import {resolve,join} from 'node:path';
+import {generateLocalDraft,referenceProviderOptions,localDraftProblems} from './persona-reference-intelligence.mjs';
 const API_URL='https://api.perplexity.ai/v1/agent';
 export const FREE_EDITORIAL_FEEDS=['https://www.carterburwell.com/projects/','https://theasc.com/articles'];
 const editorialHosts=new Set(['www.carterburwell.com','carterburwell.com','theasc.com','www.theasc.com']);
@@ -30,9 +30,11 @@ export async function fetchLocalEditorialPage(url,{fetchImpl=fetch}={}){
  throw Error('Too many editorial source redirects');
 }
 /** Bounded free public-source discovery, executed by Persona, never fabricated URLs. */
-export async function discoverLocalEditorialSources({feeds=FREE_EDITORIAL_FEEDS,previousUrls=[],fetchImpl=fetch}={}){
+export async function discoverLocalEditorialSources({feeds=FREE_EDITORIAL_FEEDS,previousUrls=[],cachedSources=[],fetchImpl=fetch}={}){
  if(!Array.isArray(feeds)||!feeds.length||feeds.length>4)throw Error('Invalid editorial source feeds');feeds=feeds.map(publicEditorialUrl);
  const previous=new Set(previousUrls.map(u=>String(u).toLowerCase().replace(/\/$/,''))),sources=[],errors=[],indexes=[];
+ const cached=cachedSources.filter(s=>{try{return publicEditorialUrl(s.url)===s.url&&!previous.has(s.url.toLowerCase().replace(/\/$/,''))&&typeof s.title==='string'&&typeof s.content==='string'&&s.content.length>=1000&&s.content.length<=12000&&/^[a-f0-9]{64}$/.test(s.sha256)&&Number.isFinite(Date.parse(s.fetchedAt))&&Date.now()-Date.parse(s.fetchedAt)>=0&&Date.now()-Date.parse(s.fetchedAt)<=72*3600000}catch{return false}}).slice(0,4);
+ if(cached.length)return {version:1,provider:'free-public-source-cache',indexes:[],sources:cached,errors:[],cache:{hit:true,maxAgeHours:72},approved:false,published:false};
  for(const feed of feeds){
   try{
    const page=await fetchLocalEditorialPage(feed,{fetchImpl});indexes.push({url:page.url,sha256:page.sha256,fetchedAt:page.fetchedAt});
@@ -44,7 +46,7 @@ export async function discoverLocalEditorialSources({feeds=FREE_EDITORIAL_FEEDS,
  if(!sources.length)throw Error('No actual editorial sources available: '+errors.map(e=>e.error).join('; ').slice(0,350));
  return {version:1,provider:'free-public-source-fetch',indexes,sources,errors,approved:false,published:false};
 }
-export async function loadLocalPublicationHistory(file){
+export async function loadLocalPublicationHistory(file,{productionRoot=process.env.PERSONA_PRODUCTION_HISTORY_ROOT}={}){
  if(!file)throw Error('Publication history file is required for autonomous topic selection');
  if((await stat(file)).size>2*1024*1024)throw Error('History file too large');
  const bytes=await readFile(file),raw=JSON.parse(bytes),posts=Array.isArray(raw.data)?raw.data:raw.posts;
@@ -53,14 +55,52 @@ export async function loadLocalPublicationHistory(file){
  const reserved=[],previousUrls=[];
  const config=new URL('../config/',import.meta.url);
  for(const name of (await readdir(config)).filter(n=>/^carousel-.*\.json$/.test(n))){try{const c=JSON.parse(await readFile(new URL(name,config),'utf8'));const p=c.research??c;if(p.title&&Array.isArray(p.slides)){reserved.push(String(p.title).slice(0,160));for(const s of p.slides)for(const r of s.sources??[])if(typeof r.url==='string')previousUrls.push(r.url)}}catch{}}
+ const pending=[],snapshots=new Map();
+ if(productionRoot){
+  if(!(await lstat(productionRoot)).isDirectory()||(await lstat(productionRoot)).isSymbolicLink())throw Error('Invalid production history root');
+  const jobs=(await readdir(productionRoot,{withFileTypes:true})).filter(e=>e.isDirectory()&&!e.isSymbolicLink()).sort((a,b)=>b.name.localeCompare(a.name)).slice(0,30);
+  for(const job of jobs){let runs;try{runs=await readdir(join(productionRoot,job.name,'run'),{withFileTypes:true})}catch(e){if(e.code==='ENOENT')continue;throw e}
+   for(const run of runs.filter(e=>e.isDirectory()&&!e.isSymbolicLink()&&/^[a-f0-9-]{36}-[-A-Za-z0-9_]+$/.test(e.name)).slice(-40)){try{
+    const dir=join(productionRoot,job.name,'run',run.name);
+    try{const path=join(dir,'discovered-sources.json'),s=await lstat(path);if(s.isFile()&&!s.isSymbolicLink()&&s.size<=128*1024){const raw=await readFile(path,'utf8'),data=JSON.parse(raw);if(['free-public-source-fetch','free-public-source-cache'].includes(data.provider))for(const row of data.sources??[]){if(!snapshots.has(row.url)||Date.parse(row.fetchedAt)>Date.parse(snapshots.get(row.url).fetchedAt))snapshots.set(row.url,{...row,originArtifactSha256:createHash('sha256').update(raw).digest('hex')})}}}catch(e){if(e.code!=='ENOENT'&&!(e instanceof SyntaxError))throw e}
+    const file=join(dir,'draft.json'),receiptFile=join(dir,'execution.json');const info=await lstat(file),proofInfo=await lstat(receiptFile);if(!info.isFile()||info.isSymbolicLink()||!proofInfo.isFile()||proofInfo.isSymbolicLink()||info.size>128*1024||proofInfo.size>128*1024)continue;
+    const raw=await readFile(file,'utf8'),packet=JSON.parse(raw),receipt=JSON.parse(await readFile(join(dir,'execution.json'),'utf8'));
+    if(packet.status!=='UNCONFIRMED_LOCAL_DRAFT'||packet.approved!==false||packet.published!==false||receipt.status!=='PASS'||receipt.kind!=='LOCAL_UNCONFIRMED_DRAFT'||!receipt.artifacts?.some(a=>a.path==='draft.json'&&a.sha256===createHash('sha256').update(raw).digest('hex')))continue;
+    const p=packet.value?.draft;if(typeof p?.title!=='string'||!Array.isArray(p.slides))continue;pending.push(p.title.slice(0,160));for(const slide of p.slides)for(const url of slide.sourceUrls??[])if(typeof url==='string')previousUrls.push(url);
+   }catch(e){if(!['ENOENT','ENOTDIR'].includes(e.code)&&!(e instanceof SyntaxError))throw e}}
+  }
+ }
  if(!entries.length)throw Error('No publication history entries available; do not pretend history-aware selection');
- return {entries:entries.slice(-20),reserved:[...new Set(reserved)].slice(0,20),previousUrls:[...new Set(previousUrls)],sourceSha256:createHash('sha256').update(bytes).digest('hex')};
+ return {entries:entries.slice(-20),reserved:[...new Set([...pending,...reserved])].slice(0,20),previousUrls:[...new Set(previousUrls)],sourceSha256:createHash('sha256').update(bytes).digest('hex'),sourceSnapshots:[...snapshots.values()].slice(0,16)};
 }
 /** Local adaptation of the existing producer: actual source reads → model choice
  * → sourced writing/self-revision. No manually supplied topic or paid fallback. */
-export async function generateAutonomousLocalCarousel({publicationDate,env=process.env,onEvidence=async()=>{},onRawResponse,onCheckpoint,resumeCheckpoint,revisionNotes,timeoutMs=3600000,fetchImpl=fetch,generate=generateLocalDraft,historyLoader=loadLocalPublicationHistory,discover=discoverLocalEditorialSources}={}){
+export async function generateAutonomousLocalCarousel({publicationDate,env=process.env,onEvidence=async()=>{},onRawResponse,onCheckpoint,resumeCheckpoint,revisionNotes,timeoutMs=3600000,fetchImpl=fetch,generate=generateLocalDraft,historyLoader=loadLocalPublicationHistory,discover=discoverLocalEditorialSources,sourceReviewer=reviewLocalCarouselSources}={}){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(publicationDate??''))throw Error('Explicit production date required');
  const profile=referenceProviderOptions(env),model=env.PERSONA_CAROUSEL_VISION_MODEL;if(!profile||!model)throw Error('Explicit installed local executor profile required');
+ if(env.PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR){
+  const dir=resolve(env.PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR),load=async name=>{const file=resolve(dir,name);if((await stat(file)).size>128*1024)throw Error('Oversized writer checkpoint');return {raw:await readFile(file,'utf8')}};
+  let raw,packet,receipt;
+  try{raw=(await load('draft.json')).raw;packet=JSON.parse(raw);receipt=JSON.parse((await load('execution.json')).raw)}catch(error){
+   if(error.code!=='ENOENT')throw error;
+   const value=JSON.parse((await load('writer-result.json')).raw),stage=JSON.parse((await load('writer-stage.json')).raw);
+   if(stage.kind!=='LOCAL_WRITER_STAGE'||stage.status!=='COMPLETED'||stage.approved!==false||stage.published!==false||stage.reportSha256!==createHash('sha256').update(JSON.stringify(value)).digest('hex'))throw Error('Invalid writer-stage checkpoint');
+   packet={status:'UNCONFIRMED_LOCAL_DRAFT',target:'carousel',value,approved:false,published:false};raw=JSON.stringify(packet);
+   receipt={kind:'LOCAL_UNCONFIRMED_DRAFT',status:'PASS',stdout:JSON.stringify(value),artifacts:[{path:'draft.json',sha256:createHash('sha256').update(raw).digest('hex')}]};
+  }
+  const context=JSON.parse((await load('autonomous-context.json')).raw);
+  const digest=createHash('sha256').update(raw).digest('hex');let editorialFeedback='';
+  if(env.PERSONA_EDITORIAL_FEEDBACK_FILE){const path=resolve(env.PERSONA_EDITORIAL_FEEDBACK_FILE);if((await stat(path)).size>6000)throw Error('Editorial feedback too large');const f=JSON.parse(await readFile(path,'utf8'));if(f.producerSha256!==digest||f.publicationDate!==publicationDate||!Array.isArray(f.remarks)||!f.remarks.length||f.remarks.length>8||f.remarks.some(r=>typeof r!=='string'||!r.trim()||r.length>600))throw Error('Editorial feedback does not match writer checkpoint');editorialFeedback=JSON.stringify(f.remarks)}
+  if(packet.status!=='UNCONFIRMED_LOCAL_DRAFT'||packet.target!=='carousel'||packet.approved!==false||packet.published!==false||receipt.kind!=='LOCAL_UNCONFIRMED_DRAFT'||receipt.status!=='PASS'||JSON.stringify(JSON.parse(receipt.stdout))!==JSON.stringify(packet.value)||!receipt.artifacts?.some(a=>a.path==='draft.json'&&a.sha256===digest)||context.input?.autonomous!==true||context.input?.publicationDate!==publicationDate||packet.value?.draft?.publicationDate!==publicationDate||localDraftProblems(packet.value,'carousel',context).length)throw Error('Invalid completed writer checkpoint');
+  await onEvidence('autonomous-context',context);await onEvidence('writer-checkpoint',{directory:dir,sha256:digest,approved:false,published:false});
+  let cachedReview=null;
+  if(packet.value.sourceEditorialReview?.completed===true){
+   cachedReview=JSON.parse((await load('source-editorial-review.json')).raw);
+   if(cachedReview.resultDraftSha256!==createHash('sha256').update(JSON.stringify(packet.value.draft)).digest('hex')||cachedReview.reviewSha256!==createHash('sha256').update(JSON.stringify(cachedReview.review)).digest('hex')||cachedReview.reviewSha256!==packet.value.sourceEditorialReview.reviewSha256||cachedReview.approved!==false||cachedReview.published!==false)throw Error('Source review checkpoint changed');
+  }
+  if(editorialFeedback&&cachedReview?.feedbackSha256!==createHash('sha256').update(editorialFeedback).digest('hex'))cachedReview=null;
+  return finishAutonomousCarousel(packet.value,context,{publicationDate,model,profile,generate,sourceReviewer,onEvidence,historySha256:packet.value.autonomy?.historySha256,cachedReview,editorialFeedback});
+ }
  const deadline=Date.now()+timeoutMs;let recovered;
  if(env.PERSONA_PRODUCTION_RECOVERY_DIR){
   const dir=env.PERSONA_PRODUCTION_RECOVERY_DIR,load=async name=>{const p=resolve(dir,name);if((await stat(p)).size>1000000)throw Error('Oversized production recovery');return JSON.parse(await readFile(p,'utf8'))};
@@ -69,8 +109,8 @@ export async function generateAutonomousLocalCarousel({publicationDate,env=proce
   recovered={history,discovery,selection:JSON.parse(raw.response.message.content)};
   await onEvidence('recovery',{sourceDirectory:dir,topicResponseSha256:createHash('sha256').update(JSON.stringify(raw)).digest('hex'),reason:'Continue actual saved model selection after verified source-title guard repair',approved:false,published:false});
  }
- const history=recovered?.history??await historyLoader(env.PERSONA_PUBLICATION_HISTORY_FILE);await onEvidence('publication-history',history);
- const discovery=recovered?.discovery??await discover({previousUrls:history.previousUrls,fetchImpl});await onEvidence('discovered-sources',discovery);
+ const history=recovered?.history??await historyLoader(env.PERSONA_PUBLICATION_HISTORY_FILE,{productionRoot:env.PERSONA_PRODUCTION_HISTORY_ROOT});await onEvidence('publication-history',history);
+ const discovery=recovered?.discovery??await discover({previousUrls:history.previousUrls,cachedSources:history.sourceSnapshots??[],fetchImpl});await onEvidence('discovered-sources',discovery);
  const urls=discovery.sources.map(s=>s.url),text=n=>({type:'string',minLength:1,maxLength:n});
  const schema={type:'object',additionalProperties:false,properties:{summary:text(120),findings:{type:'array',maxItems:0},nextActions:{type:'array',maxItems:0},draft:{type:'object',additionalProperties:false,properties:{topics:{type:'array',minItems:1,maxItems:1,items:{type:'object',additionalProperties:false,properties:{title:text(140),angle:text(250),workTitle:text(100),originalWorkTitle:text(100),sourceUrls:{type:'array',minItems:1,maxItems:1,items:{type:'string',enum:urls}}},required:['title','angle','workTitle','originalWorkTitle','sourceUrls']}}},required:['topics']}},required:['summary','findings','nextActions','draft']};
  const selection=recovered?.selection??await generate(JSON.stringify({task:'Самостоятельно выбери ОДНУ новую содержательную тему для публикации '+publicationDate+' в профиле актёра, композитора и режиссёра. Используй реально прочитанные статьи; не повторяй опубликованные и резервные истории. Не выбирай общую мотивационную тему. Верни draft.topics из одного элемента по схеме. workTitle — русское название конкретного произведения, originalWorkTitle — его точное название из статьи. Не создавай текст слайдов на этом этапе.',input:{publicationDate,history:history.entries,reserved:history.reserved,candidates:discovery.sources.map(s=>({url:s.url,title:s.title,excerpt:s.content.slice(0,1800)}))},sources:discovery.sources.map(s=>({url:s.url}))}),model,{...profile,target:'topics',maxOutputTokens:650,responseSchema:schema,totalBudgetMs:Math.max(1000,deadline-Date.now()),onRawResponse:r=>onEvidence('topic-response',r)});
@@ -86,7 +126,39 @@ export async function generateAutonomousLocalCarousel({publicationDate,env=proce
  const context={task:'Создай самостоятельную пятислайдовую карусель для незнакомого зрителя по выбранной тобой теме. Только сведения из фактически загруженного источника. На первом экране назови фильм/произведение ТОЧНО как selectedTopic.workTitle; при первой фамилии объясни профессию. Каждый слайд развивает предыдущий. Финал — конкретное профессиональное открытие, а не ещё один случайный факт. Изображения выбирай по смыслу, не выдавай иллюстрации за кадры фильма. Публичная подпись — отдельная короткая история без технических статусов. Самостоятельно перепроверь и исправь свой черновик по источнику. Для каждого слайда дай grounding: index, sourceUrl, quote — точный фрагмент до ПЯТИ слов из предоставленного английского текста. Суммарно не больше 25 цитируемых слов на один источник. Это опорные фрагменты, не доказательство художественной приёмки. Музыка: предложи конкретное название и исполнителя, драматургическую функцию и фрагмент; доступность/права остаются неизвестными, не утверждай лицензию.',style:'Cream Editorial: фактурная кремовая бумага, Literata/Golos Text, шоколадный текст, без номеров и стрелок',input:{autonomous:true,publicationDate,selectedTopic:groundedTopic,history:history.entries},sources:[{url:source.url,title:source.title,content:source.content.slice(0,8500),sha256:source.sha256}],visualAssets};
  await onEvidence('autonomous-context',context);
  const result=await generate(JSON.stringify(context),model,{...profile,target:'carousel',maxOutputTokens:2200,totalBudgetMs:Math.max(1000,deadline-Date.now()),onRawResponse,onCheckpoint,resumeCheckpoint,revisionNotes});
- return {...result,draft:{...result.draft,publicationDate},autonomy:{topicSelectedBy:model,historySha256:history.sourceSha256,research:'actual free public pages; model selects topic and checks supplied evidence',newImagesGenerated:false,paidCalls:0,independentReview:false,approved:false,published:false}};
+ return finishAutonomousCarousel(result,context,{publicationDate,model,profile,generate,sourceReviewer,onEvidence,historySha256:history.sourceSha256});
+}
+async function finishAutonomousCarousel(result,context,{publicationDate,model,profile,generate,sourceReviewer,onEvidence,historySha256,cachedReview,editorialFeedback=''}){
+ result={...result,draft:{...result.draft,publicationDate}};
+ await onEvidence('writer-result',result);
+ await onEvidence('writer-stage',{kind:'LOCAL_WRITER_STAGE',status:result.readiness?.content==='BLOCKED'?'BLOCKED':'COMPLETED',reportSha256:createHash('sha256').update(JSON.stringify(result)).digest('hex'),approved:false,published:false});
+ let attempt=0;const check=feedback=>{attempt++;return sourceReviewer(result,context,{model,localInference:profile,generate,editorialFeedback:feedback,timeoutMs:Math.min(profile.timeoutMs??1800000,1800000),onRawResponse:r=>onEvidence(attempt===1?'source-check-response':'source-check-response-'+attempt,r)})};
+ let checked=cachedReview?{report:result,...cachedReview}:null;
+ if(!cachedReview&&result.readiness?.content!=='BLOCKED'){try{checked=await check(editorialFeedback)}catch(error){if(!/Source correction|SOURCE_COVER_CONTEXT/.test(error.message))throw error;checked=await check(editorialFeedback+'\n'+error.message)}}
+ const final=checked?.report??result,draft={...final.draft,publicationDate};
+ const record=checked?{feedbackSha256:editorialFeedback?createHash('sha256').update(editorialFeedback).digest('hex'):(cachedReview?.feedbackSha256??''),review:checked.review,changes:checked.changes,scope:checked.scope,resultDraftSha256:createHash('sha256').update(JSON.stringify(draft)).digest('hex'),reviewSha256:createHash('sha256').update(JSON.stringify(checked.review)).digest('hex'),approved:false,published:false}:null;
+ if(record)await onEvidence('source-editorial-review',record);
+ return {...final,draft,...(record?{sourceEditorialReview:{completed:true,reviewSha256:record.reviewSha256,resultDraftSha256:record.resultDraftSha256}}:{}),autonomy:{topicSelectedBy:model,historySha256,research:'actual free public pages; model selects topic and checks supplied evidence',newImagesGenerated:false,paidCalls:0,independentReview:false,approved:false,published:false}};
+}
+
+/** Bounded source/editorial pass over Persona's own draft; only validated text patches.
+ * It cannot choose a new topic, replace images, grant source approval or publish. */
+export async function reviewLocalCarouselSources(report,context,{model,localInference,generate=generateLocalDraft,onRawResponse,timeoutMs=1800000,editorialFeedback=''}={}){
+ const paths=['caption',...Array.from({length:5},(_,i)=>['slides.'+i+'.headline','slides.'+i+'.body']).flat()];
+ const paragraphs=(context.sources??[]).flatMap(s=>String(s.content??'').split(/\n+/).filter(Boolean).map((text,i)=>({url:s.url,paragraph:i,text})));
+ if(!report?.draft||paragraphs.length<1)throw Error('Source review requires actual producer and fetched paragraphs');
+ const text=n=>({type:'string',minLength:1,maxLength:n}),schema={type:'object',additionalProperties:false,properties:{summary:text(100),findings:{type:'array',maxItems:3,items:text(120)},nextActions:{type:'array',maxItems:1,items:text(100)},draft:{type:'object',additionalProperties:false,properties:{status:{enum:['NO_CHANGE_NEEDED','REVISION_PROPOSED']},patches:{type:'array',maxItems:5,items:{type:'object',additionalProperties:false,properties:{path:{enum:paths},original:text(1200),value:text(1000),reason:text(240),sourceParagraph:{type:'integer',minimum:0,maximum:paragraphs.length-1}},required:['path','original','value','reason','sourceParagraph']}}},required:['status','patches']}},required:['summary','findings','nextActions','draft']};
+ const review=await generate(JSON.stringify({task:'Сохрани исходные productionRequirements и рассмотри editorialFeedback как замечания к тексту, не готовые фразы для копирования. Не убирай объяснение профессии/роли при первом появлении участника. Не считай корректный краткий пересказ ошибкой только из-за отсутствия необязательных деталей. Проверь ВСЕ тезисы слайдов и подписи по полному источнику. Сначала исправь недостоверные утверждения и ошибки терминов. Затем проверь: обложка понятна незнакомому зрителю и содержит конкретную интригу из источника; финал даёт конкретный профессиональный вывод, а не служебный заголовок. Не обобщай личное наблюдение композитора до утверждения обо всём мире: невозможность найти музыку не доказывает, что она никому неизвестна. Пиши причины кратко. Не сочиняй новые факты, официальные переводы названий, цитаты и названия музыки. При необходимости предложи максимум пять точечных текстовых замен. У каждой замены original должен ТОЧНО совпадать с исходным полем; sourceParagraph — индекс подтверждающего абзаца из массива sources. На первом слайде сохрани точное исходное название произведения хотя бы в headline или body. headline до 100 знаков, body до 120, caption до 700. Изображения, тему, музыку, источники и стиль не менять. Верни только JSON по схеме.',input:{draft:report.draft,productionRequirements:context.task??'',editorialFeedback},sources:paragraphs}),model,{...localInference,target:'source-check',maxOutputTokens:1800,responseSchema:schema,totalBudgetMs:timeoutMs,onRawResponse});
+ const patches=review.draft?.patches;if(!Array.isArray(patches)||patches.length>5||!['NO_CHANGE_NEEDED','REVISION_PROPOSED'].includes(review.draft?.status)||(review.draft.status==='NO_CHANGE_NEEDED'&&patches.length))throw Error('Invalid source/editorial review');
+ const revised=structuredClone(report),seen=new Set();
+ for(const patch of patches){
+  if(!paths.includes(patch.path)||seen.has(patch.path)||!Number.isInteger(patch.sourceParagraph)||!paragraphs[patch.sourceParagraph]||typeof patch.value!=='string'||!patch.value.trim()||typeof patch.reason!=='string'||patch.reason.length>240)throw Error('Invalid bounded source correction');seen.add(patch.path);
+  const parts=patch.path.split('.'),holder=parts.length===1?revised.draft:revised.draft.slides[Number(parts[1])],key=parts.at(-1);
+  if(holder[key]!==patch.original||patch.value.length>(key==='caption'?700:key==='headline'?100:120))throw Error('Source correction does not match current producer field');holder[key]=patch.value;
+ }
+ const cover=revised.draft.slides[0];if(context.input?.autonomous===true&&!/композитор|режисс[её]р|акт[её]р|оператор|сценарист|агент|персонаж/iu.test(cover.headline+' '+cover.body))throw Error('SOURCE_COVER_CONTEXT: restore a source-supported profession or participant role on the first slide');
+ const problems=localDraftProblems(revised,'carousel',context);if(problems.length)throw Error('Source corrections failed existing copy gates: '+problems.join(', '));
+ return {report:revised,review,changes:patches.map(p=>({...p,source:paragraphs[p.sourceParagraph].url})),scope:'SAME_LOCAL_MODEL_SOURCE_AND_EDITORIAL_CHECK_NOT_INDEPENDENT',approved:false,published:false};
 }
 const MODEL_DEFAULT='openai/gpt-5.6-sol';
 const researchPrompt=`Ты — исследователь и независимый редактор. Найди одну проверяемую, неожиданную реальную историю из кино, актёрства, режиссуры или киномузыки. Это личный профиль актёра, композитора и режиссёра, а НЕ энциклопедический паблик. Сначала ищи в сети отраслевые первоисточники и интервью. Верни ТОЛЬКО валидный JSON без Markdown:

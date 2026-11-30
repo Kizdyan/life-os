@@ -32,6 +32,15 @@ export function validateExecution(task){
   throw Error('Task execution not explicitly allowlisted');
  return task.execution.file;
 }
+/** Fail before expensive inference if Persona cannot receive/open the completed draft. */
+export async function preflightProductionReview(previewUrl,fetchImpl=fetch){
+ const url=new URL(previewUrl);if(url.protocol!=='http:'||!['127.0.0.1','localhost'].includes(url.hostname)||url.username||url.password)throw Error('Local Persona review URL required');
+ const base=url.origin+'/persona-worker',health=await fetchImpl(base+'/health',{signal:AbortSignal.timeout(5000)});
+ if(!health.ok)throw Error('Persona review Worker unavailable');const h=await health.json();if(h.service!=='persona-media-worker'||!h.token)throw Error('Persona review Worker identity unavailable');
+ const response=await fetchImpl(base+'/editorial-production',{headers:{'X-Persona-Worker-Token':h.token},signal:AbortSignal.timeout(5000)});
+ if(!response.ok)throw Error('Persona production handoff unavailable');const inbox=await response.json();if(inbox.version!==1||inbox.status!=='READ_ONLY'||!Array.isArray(inbox.items))throw Error('Persona production handoff not configured');
+ return {status:'PASS',workerAvailable:true,handoffConfigured:true};
+}
 export async function executeLocalTest({input,id,output,expectedRevision,timeoutMs=120000,resumeCheckpoint,revisionNotes}={}){
  if(!Number.isInteger(expectedRevision)||expectedRevision<0)throw Error('Expected board revision required');
  if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>3600000)throw Error('Invalid timeout');
@@ -64,6 +73,7 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
     const context=await readFile(join(resolve(contextRoot),task.execution.target+'.json'),'utf8');if(Buffer.byteLength(context)>24000)throw Error('Night input too large');
     autonomous=task.execution.target==='carousel'&&JSON.parse(context).workflow==='autonomous-production';
     if(autonomous&&(!process.env.PERSONA_PUBLICATION_PREVIEW_URL||!process.env.PERSONA_PLAYWRIGHT_MODULE||!process.env.CHROME_PATH))throw Error('Existing Persona Canvas export runtime must be configured before autonomous production');
+    if(autonomous)await preflightProductionReview(process.env.PERSONA_PUBLICATION_PREVIEW_URL);
     const callbacks={
      onRawResponse:async response=>{await writeFile(join(dir,'response-'+response.round+'.json'),JSON.stringify(response,null,2),{flag:'wx'})},
      onCheckpoint:async checkpoint=>{await writeFile(join(dir,'generation-'+checkpoint.round+'.json'),JSON.stringify(checkpoint,null,2),{flag:'wx'})}};
@@ -87,7 +97,7 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
   const proof=join(dir,'execution.json');
   await writeFile(proof,JSON.stringify(execution,null,2)+'\n',{flag:'wx'});
   if(autonomous&&success&&!contentBlocked){
-   const rendered=spawnSync(process.execPath,[join(root,'tools/persona-production-carousel-browser-e2e.mjs')],{cwd:root,encoding:'utf8',timeout:2400000,maxBuffer:4*1024*1024,windowsHide:true,
+   const rendered=spawnSync(process.execPath,[join(root,'tools/persona-production-carousel-browser-e2e.mjs')],{cwd:root,encoding:'utf8',timeout:5400000,maxBuffer:4*1024*1024,windowsHide:true,
     env:{...process.env,PERSONA_PRODUCTION_VISUAL_REVIEW:'1',PERSONA_PRODUCTION_HANDOFF_ID:basename(dir),PERSONA_PRODUCTION_OUTPUT:join(dir,'export'),PERSONA_PREVIEW_URL:process.env.PERSONA_PUBLICATION_PREVIEW_URL}});
    await writeFile(join(dir,'canvas-export-log.json'),JSON.stringify({exitCode:rendered.status,error:rendered.error?.message??null,stdout:rendered.stdout,stderr:rendered.stderr},null,2),{flag:'wx'});
    if(rendered.error||rendered.status!==0)throw Error('Persona Canvas export did not complete; text checkpoint preserved');

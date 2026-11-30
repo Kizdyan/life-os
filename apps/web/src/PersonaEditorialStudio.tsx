@@ -631,9 +631,9 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
     <button type="button" onClick={()=>void loadProductionResults()}>Получить результаты производства</button>
     {productionMessage&&<p role="status">{productionMessage}</p>}
     {productionResults.map((raw,i)=>{
-     const item=raw as {id?:string;status?:string;blockers?:string[]};
+     const item=raw as {id?:string;status?:string;blockers?:string[];draft?:{draft?:{title?:string;publicationDate?:string};sourceEditorialReview?:unknown}};
      const labels:Record<string,string>={CAPTION_MISSING:'Нет общей подписи',SLIDES_INCOMPLETE:'Слайды не завершены',SOURCE_REVIEW_REQUIRED:'Источники не подтверждены',AUTHOR_REVIEW_REQUIRED:'Ожидает решения автора',IMAGE_ASSETS_NOT_VERIFIED:'Нет проверенного комплекта изображений',MUSIC_SELECTION_NOT_VERIFIED:'Музыка не подтверждена'};
-     return <div key={item.id??i} data-handoff-id={item.id}><span>Карусель · {item.status}</span>{item.blockers?.map(code=><p key={code}>{labels[code]??code}</p>)} <button type="button" disabled={item.status!=='UNCONFIRMED'} onClick={async()=>{
+     return <div key={item.id??i} data-handoff-id={item.id}><strong>{typeof item.draft?.draft?.title==='string'?item.draft.draft.title:'Карусель'}</strong><p>{item.status==='UNCONFIRMED'?(item.draft?.sourceEditorialReview?'После локальной самопроверки · ожидает автора':'Черновик · ожидает автора'):'Незавершённый результат'}{typeof item.draft?.draft?.publicationDate==='string'?' · '+item.draft.draft.publicationDate:''}</p>{item.blockers?.map(code=><p key={code}>{labels[code]??code}</p>)} <button type="button" disabled={item.status!=='UNCONFIRMED'} onClick={async()=>{
       try{const ready=await prepareProductionHandoff(raw);const existing=loadEditorialStore(localStorage).posts.find(p=>p.id===ready.id);if(!existing)onCreate(ready);onSelect(ready.id)}
       catch(e){setProductionMessage('Нужна доработка производственного результата: '+(e as Error).message)}
      }}>Открыть в редакторе</button></div>;

@@ -5,7 +5,7 @@ import {deflateSync} from 'node:zlib';
 import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {registerApprovedCreamReferences,retrieveApprovedCreamReferences} from './persona-reference-intelligence.mjs';
 import {FOLDERS} from './persona-yandex-library.mjs';
-import {normalizeVisualReviewRequest,validateVisualOpinion,reviewCarouselVisual} from './persona-carousel-visual-review.mjs';
+import {normalizeVisualReviewRequest,validateVisualOpinion,reviewCarouselVisual,reviewCarouselVisualCached} from './persona-carousel-visual-review.mjs';
 // Actual structurally valid 1080x1350 grayscale PNG with deterministic pixels.
 function chunk(type,data){
  const name=Buffer.from(type),content=Buffer.concat([name,data]);
@@ -31,6 +31,9 @@ test('approved bank preserves exact originals, supplies actual role-matched imag
   const refs=await retrieveApprovedCreamReferences({cache,index:1,total:5});assert.equal(refs[0].referenceId,'B135452A');assert.equal(refs[1].referenceId,'CAC18E12');assert.deepEqual(Buffer.from(refs[0].image,'base64'),before);
   const result=await reviewCarouselVisual({request:{...request,styleContract:'cream-editorial-v1'},model:'vision',referenceCache:cache,fetchImpl:async(url,init)=>{if(url.endsWith('/show'))return {ok:true,json:async()=>({capabilities:['vision']})};const body=JSON.parse(init.body);assert.equal(body.messages[1].images.length,3);assert.ok(body.messages[1].images.includes(refs[0].image));assert.match(body.messages[0].content,/Cream Editorial/);assert.match(body.messages[0].content,/нижняя шоколадная плашка.*допустима/iu);return {ok:true,json:async()=>({message:{content:JSON.stringify(opinion)}})}}});
   assert.equal(result.referenceEvidence[0].preference,'author-approved-style-reference');assert.equal(result.approved,false);
+  let calls=0;const cacheFile=join(root,'opinion.json'),options={request:{...request,styleContract:'cream-editorial-v1'},model:'vision',referenceCache:cache,cacheFile,review:async()=>{calls++;return result}};
+  await reviewCarouselVisualCached(options);await reviewCarouselVisualCached(options);assert.equal(calls,1,'same PNG and unchanged references reuse the saved review');await reviewCarouselVisualCached({...options,cacheFile:join(root,'reused.json'),reuseFrom:cacheFile});assert.equal(calls,1,'unchanged slide reuses its previous revision opinion');
+  const cached=JSON.parse(await readFile(cacheFile,'utf8'));cached.summary='Changed saved opinion';await writeFile(cacheFile,JSON.stringify(cached));await assert.rejects(reviewCarouselVisualCached(options),/changed or mismatched/);assert.equal(calls,1,'conflicting receipt is preserved, not inferred again');
   const path=join(cache,'catalogs',FOLDERS[1],'approved-cream-originals',refs[0].assetSha256+'.png');await writeFile(path,Buffer.concat([png,Buffer.from([99])]));
   await assert.rejects(retrieveApprovedCreamReferences({cache,index:1,total:5}),/bytes changed/);assert.deepEqual(await readFile(join(originals,config.references[0].id+'.png')),before);
  }finally{await rm(root,{recursive:true,force:true})}

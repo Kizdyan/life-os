@@ -1,0 +1,33 @@
+# Persona production: continue stages, never replay finished writing
+
+Use the existing `tools/persona-local-batch.mjs` queue and the existing Editorial Desk / Canvas export. No alternate editor, renderer, author approvals or publishing path is introduced.
+
+## Private runtime configuration
+
+Keep the installed local model/profile, Chrome/Playwright paths, publication-history file and reference-bank path in a private Node env file. Paid provider keys must be empty. `PERSONA_EDITORIAL_HANDOFF_DIR` must match the running Worker's configured handoff directory. All dated jobs use this shared output directory: the existing live-owner lock prevents concurrent production. `PERSONA_PRODUCTION_HISTORY_ROOT` points to the private dated job directory containing those artifacts.
+
+Before inference the executor verifies the localhost Worker and its authenticated read-only handoff endpoint. It fails before expensive work if the result could not be opened.
+
+## Continue a saved job
+
+```
+node --env-file=PRIVATE_RUNTIME_ENV tools/persona-local-batch.mjs --night --input JOB_BOARD --output SHARED_HANDOFF_DIR --max-tasks 1 --resume-from SAVED_RUN_DIRECTORY
+```
+
+Explicit continuation is limited to one task. A completed writer requires an immutable draft/receipt hash pair or matching `writer-result.json` and `writer-stage.json`. Changed artifacts are rejected. A complete source/editorial stage is reused only when its review and resulting draft hashes match. Finished writing, source collection and topic selection are not repeated.
+
+The real-PNG critic resumes per slide using the exact PNG, model/profile, policy and original-reference identities. Conflicting cached opinions fail closed. Every completed opinion is saved before the next request. These are machine recommendations, never author approvals.
+
+Editorial remarks can be passed with `--editorial-feedback PRIVATE_FEEDBACK_JSON` together with an explicit checkpoint continuation. The file must bind the publication date and producer SHA-256, and contain only a `remarks` array. Persona proposes the text changes; Codex never supplies replacement slide text. Changed feedback invalidates only the editorial stage. The source editor retains original production requirements and gets one bounded corrective attempt on invalid proposals. A missing participant role on an autonomous cover is rejected.
+
+## Next publication, without supplying creative material
+
+```
+node --env-file=PRIVATE_RUNTIME_ENV tools/persona-local-batch.mjs --night --carousel-date 2026-12-01 --output PRIVATE_DATED_JOB_DIR --max-tasks 1 --wait-for-slot
+```
+
+`--wait-for-slot` waits at most two hours for the existing shared lock, without model calls or task changes while busy. Without this flag a busy slot fails immediately. `--prepare-only` creates and validates the queue/context without model requests. The context contains only the production workflow and date; Persona selects the topic and writes/reviews the content itself. Existing jobs and DONE tasks are preserved. Export dates come from the job, not a hardcoded date.
+
+Verified pending drafts are excluded from duplicate topic/source selection, separately from provider-reported publication history. Unused actual fetched sources can be reused for up to 72 hours with the original fetch time and provenance; this is explicitly a cache hit, not a new web verification. Otherwise bounded free-source discovery is used.
+
+The author must still approve facts, caption, images and music rights. Missing sources, invalid copy, insufficient resources or incomplete QA remain visible blockers. A prepared queue or green unit tests do not prove artistic acceptance or a completed second real publication.
