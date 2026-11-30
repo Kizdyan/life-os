@@ -67,3 +67,9 @@ test('low scores produce revision advice; nonvision model and invalid response f
  assert.equal((await reviewCarouselVisual({request,model:'vision',fetchImpl})).status,'REVISION_SUGGESTED');
  await assert.rejects(reviewCarouselVisual({request,model:'text-only',fetchImpl:async()=>({ok:true,json:async()=>({capabilities:['completion']})})}),/does not advertise vision/);
 });
+
+
+test('critic requests bounded opinion strings and preserves invalid raw replies before validation',async()=>{
+ let raw;const bad={...opinion,summary:'x'.repeat(401)};
+ await assert.rejects(reviewCarouselVisual({request,model:'vision',onRawResponse:async value=>{raw=value},fetchImpl:async(url,init)=>{if(url.endsWith('/show'))return {ok:true,json:async()=>({capabilities:['vision']})};const schema=JSON.parse(init.body).format;assert.equal(schema.properties.summary.maxLength,400);assert.equal(schema.properties.issues.items.properties.observation.maxLength,240);assert.equal(schema.properties.issues.items.properties.change.maxLength,240);return {ok:true,json:async()=>({message:{content:JSON.stringify(bad)}})}}}),/invalid_visual_opinion/);assert.equal(JSON.parse(raw.message.content).summary.length,401);
+});
