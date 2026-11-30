@@ -126,3 +126,13 @@ test('same board cannot enter through another output while its first controller 
  try{await assert.rejects(batch.runNightBatch({input,output:join(dir,'second'),resourceProbe:async()=>{throw Error('Duplicate controller entered')}}),/locked/)}finally{release();await first}
  assert.equal(JSON.parse(await readFile(input,'utf8')).tasks[0].status,'READY');
 });
+
+test('resource refusal or probe error cannot erase an unarchived dead job lease',async()=>{
+ for(const throwing of [false,true]){
+ const {readdir}=await import('node:fs/promises'),dir=await mkdtemp(join(tmpdir(),'night-dead-resource-')),input=join(dir,'board.json');
+ await writeFile(input,JSON.stringify({schemaVersion:1,revision:0,tasks:[task('DEAD','RUNNING')]}));const old={status:'RUNNING',pid:2147483646,runId:'old-real-evidence',active:{directory:'saved'}};await writeFile(input+'.night-state.json',JSON.stringify(old));
+ const run=batch.runNightBatch({input,output:join(dir,'out'),resourceProbe:async()=>{if(throwing)throw Error('Probe unavailable');return {...good,availableRamBytes:1}}});
+ if(throwing)await assert.rejects(run,/Probe unavailable/);else assert.equal((await run).status,'RESOURCE_BLOCKED');
+ const archives=(await readdir(dir)).filter(n=>n.includes('.interrupted-'));assert.equal(archives.length,1);assert.deepEqual(JSON.parse(await readFile(join(dir,archives[0]),'utf8')),old);assert.equal(JSON.parse(await readFile(input,'utf8')).tasks[0].status,'BLOCKED');
+ }
+});

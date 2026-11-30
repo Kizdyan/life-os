@@ -66,9 +66,9 @@ export async function runNightBatch({input,output,maxTasks=50,maxDurationMs=12*3
  const snapshot=()=>{const save=async()=>{const value={...state,heartbeatAt:new Date().toISOString()};await saveNight(canonicalStateFile,value);try{await saveNight(join(out,'night-state.json'),value)}catch(error){state.compatibilityMirrorError=error.message}};writing=writing.then(save,save);return writing};
  try{
   await assertNightLeaseAvailable(boardPath);
+  await recoverNightTasks({input:boardPath});
   const sample=await resourceProbe(out),guard=nightResourceGuard(sample);state.resources=sample;
   if(guard.status!=='PASS'){state.status='RESOURCE_BLOCKED';state.reasons=guard.reasons;await snapshot();return state}
-  await recoverNightTasks({input:boardPath});
   if(resumeFrom){const b=JSON.parse(await readFile(boardPath,'utf8')),pending=b.tasks.filter(t=>t.kind==='production'&&t.execution?.type==='local-draft'&&t.execution.target==='carousel'&&['QUEUED','BLOCKED','FAILED','READY'].includes(t.status));if(pending.length!==1)throw Error('Exactly one recoverable carousel task required');if(pending[0].status!=='READY')await updateBoard({input:boardPath,id:pending[0].id,to:'READY',expectedRevision:b.revision??0,note:'Explicit continuation from saved writer; no repeat topic or draft generation'})}
   await snapshot();heartbeat=setInterval(()=>{void snapshot().catch(()=>{})},5000);
   for(let i=0;i<maxTasks&&Date.now()-start<maxDurationMs;i++){
