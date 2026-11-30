@@ -135,3 +135,12 @@ Private root: `G:/Persona-Local-Intelligence/production/20261130-autonomous/run/
 ### 16:25 — first material available; kernel cutover next
 
 December 1 completed with five PNGs, exact mobile preview/export hashes, contact sheet, public caption, source/provenance records, music proposal and ZIP. Machine outcome AUTHOR_REVIEW_REQUIRED; no author approval/publication. November 30 still requires the unfinished image correction. Source/critic malformed responses now get at most one structural repair; every raw response is retained, a second failure blocks, and critic repair shares the original request deadline. Targeted kernel suite: 74 PASS; editor suite: 24 PASS; TypeScript clean. Latest code/CI still must be verified after committing this follow-up.
+
+
+### Runtime cutover and recovery in progress (16:28 onward)
+
+The completed December process ended before the existing Worker was updated. Worker PID 16656 replaced only PID 14332; Qwen/Ollama and Hermes were not restarted. Actual preflight confirms producer-receipt compatibility. A fresh 390px browser read opened December output, checked all five PNG hashes against the saved exports, triggered zero downloads/model calls, and left approvals false. Evidence stays private in `artifacts/production-recovery-20261129/december-open-after-kernel.json` and its mobile screenshot.
+
+November recovery PID 2932 / run `25be6630-f63f-4323-84b3-8e2bfb721230-CAROUSEL-2026-11-30` reused the verified writer, source check and all five saved PNG opinions. Its producer receipt is READY_FOR_RENDER, while final execution PASS is correctly absent during unfinished correction. The actual heartbeat advances in the job-specific state. December's FINISHED legacy state was migrated from its validated final log, retaining the source SHA, original timestamps and author flags, so the November run cannot overwrite it.
+
+The unfinished correction is `bbe1dfc8-5f64-4b66-a493-c5607300215d-CAROUSEL-CORRECTION`; it must finish or fail in its current bounded run, without duplicate model work. The first retained reply contains unrelated text rewrites and no-op patches and was rejected. A later scoped-engine change, tested with the same regression suite, restricts image-only criticism to image selection and freezes the already checked public copy. That change is not hot-applied to the running process. Kernel regressions remain 74 PASS; real final new-kernel acceptance is still pending.

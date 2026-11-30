@@ -68,11 +68,13 @@ export async function finishAutonomousCarouselExport({directory,publicationDate,
   if(summary.slidesReviewed!==5||!['AUTHOR_REVIEW_REQUIRED','NEEDS_REVISION'].includes(summary.status)||summary.approved!==false||summary.published!==false)throw Error('Incomplete rendered-slide review; retain checkpoint');
   final={status:summary.status,productionExport:join(active,'export'),producerDirectory:active,correctionAttempts:round,approved:false,published:false};
   if(summary.status==='AUTHOR_REVIEW_REQUIRED'||round===1)break;
-  const remarks=[];
-  for(let i=1;i<=5;i++){const opinion=JSON.parse(await readFile(join(active,'export/visual-review-'+i+'.json'),'utf8'));for(const issue of opinion.issues??[])if(issue.severity==='major')remarks.push(('Слайд '+i+': '+issue.observation+' '+issue.change).slice(0,600));if(Object.values(opinion.scores??{}).some(v=>v<=2)&&!(opinion.issues??[]).some(v=>v.severity==='major'))remarks.push('Слайд '+i+': критик оценил визуальное соответствие не выше 2/5. Проверь изображение и его смысл по каталогу.')}
+  const remarks=[],assetIndices=[];let onlyAssetIssues=true;
+  for(let i=1;i<=5;i++){const opinion=JSON.parse(await readFile(join(active,'export/visual-review-'+i+'.json'),'utf8'));for(const issue of opinion.issues??[])if(issue.severity==='major'){remarks.push(('Слайд '+i+': '+issue.observation+' '+issue.change).slice(0,600));if(issue.dimension==='imageRelevance')assetIndices.push(i-1);else onlyAssetIssues=false}if(Object.values(opinion.scores??{}).some(v=>v<=2)&&!(opinion.issues??[]).some(v=>v.severity==='major')){remarks.push('Слайд '+i+': критик оценил визуальное соответствие не выше 2/5. Проверь изображение и его смысл по каталогу.');if(Object.entries(opinion.scores).filter(([,v])=>v<=2).every(([k])=>k==='imageRelevance'))assetIndices.push(i-1);else onlyAssetIssues=false}}
+  const visualOnly=onlyAssetIssues&&assetIndices.length>0;
+
   if(!remarks.length)throw Error('Visual revision has no actionable evidence');
   const source=active,raw=await readFile(join(source,'draft.json'),'utf8'),feedbackFile=join(source,'visual-editorial-feedback.json');
-  await writeFile(feedbackFile,JSON.stringify({producerSha256:createHash('sha256').update(raw).digest('hex'),publicationDate,remarks:remarks.slice(0,8).map(r=>r.slice(0,300))},null,2),{flag:'wx'});
+  await writeFile(feedbackFile,JSON.stringify({producerSha256:createHash('sha256').update(raw).digest('hex'),publicationDate,remarks:remarks.slice(0,8).map(r=>r.slice(0,300)),...(visualOnly?{scope:'visual-assets',assetIndices:[...new Set(assetIndices)]}:{})},null,2),{flag:'wx'});
   active=join(dirname(directory),randomUUID()+'-CAROUSEL-CORRECTION');await mkdir(active);
   const report=await produce({publicationDate,env:{...env,PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR:source,PERSONA_EDITORIAL_FEEDBACK_FILE:feedbackFile},onEvidence:async(name,value)=>writeFile(join(active,name+'.json'),JSON.stringify(value,null,2),{flag:'wx'})});
   if(report.readiness?.content==='BLOCKED')throw Error('Editorial correction remains content-blocked; checkpoint retained');

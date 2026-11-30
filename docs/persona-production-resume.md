@@ -42,3 +42,6 @@ Authoritative heartbeat/status lives beside each board at `<board>.night-state.j
 The unchanged Canvas renderer runs as an asynchronous bounded child, so the controller heartbeat can continue. `producer-receipt.json` proves only writer completion (READY_FOR_RENDER). Final technical PASS/FAIL is recorded in `execution.json` after export/QA; an interrupted renderer leaves the writer checkpoint recoverable. Update the existing Worker before using this protocol; preflight refuses an older Worker before inference.
 
 Source-edit grammar binds each patch to the exact original field and available non-duplicating image IDs. Up to eight patches are permitted; unchanged patches are rejected. This does not replace source review or author approval. See the dated section in `persona-local-recovery-2026-11-28.md` for the current runtime and uncompleted acceptance steps.
+
+
+A critic whose substantial findings concern only image relevance now returns a bounded `visual-assets` scope with explicit slide indices. That scope can change only those asset IDs, must choose a different available image unused by another slide, and cannot rewrite the public text, caption, music or citations. Its response budget is smaller than full editorial review. Other kinds of criticism retain the full bounded editorial route. Missing replacement material blocks before inference.
