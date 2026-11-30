@@ -1,5 +1,13 @@
 /** Read completed carousel artifacts only. Never starts or modifies a producer. */
 import {readdir,lstat,readFile} from 'node:fs/promises';import {join} from 'node:path';import {createHash} from 'node:crypto';
+import {readCommonsImage,editorialImageCache} from './persona-carousel-backgrounds.mjs';
+export async function readEditorialProductionAsset(env,id,sha256){
+ if(!/^[a-f0-9-]{36}-[A-Za-z0-9_-]{1,80}$/.test(id)||!/^[a-f0-9]{64}$/.test(sha256))throw Error('Invalid production asset');
+ const inbox=await readEditorialHandoffs(env.PERSONA_EDITORIAL_HANDOFF_DIR),item=inbox.items.find(i=>i.id===id&&i.status==='UNCONFIRMED');
+ const asset=item?.draft?.imageAssets?.find(a=>a.sha256===sha256&&item.draft.draft?.slides?.some(s=>s.assetId===a.id));
+ if(!asset)throw Error('Asset is not bound to a verified producer receipt');
+ return readCommonsImage(editorialImageCache(env),asset);
+}
 async function bounded(path){const s=await lstat(path);if(!s.isFile()||s.size>128*1024)throw Error('Invalid handoff artifact');return readFile(path,'utf8')}
 export async function readEditorialHandoffs(root){
  if(!root)return {version:1,status:'NOT_CONFIGURED',items:[]};

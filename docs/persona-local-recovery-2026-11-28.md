@@ -147,3 +147,16 @@ The unfinished correction is `bbe1dfc8-5f64-4b66-a493-c5607300215d-CAROUSEL-CORR
 
 
 The export boundary now verifies that a reply bound to image-only critic feedback has not rewritten public copy, caption or citations, including legacy broad-editor replies. Violations stop before another Canvas/Vision run. Inner renderer error details are preserved in the task failure, not replaced by a generic export message. This does not interrupt the current model request; its complete raw result remains evidence. Kernel regression count: 75 PASS. No new artistic approval is implied.
+
+### Free image sourcing continuation — implementation plan
+
+Actual November scoped correction preserved all public copy but replaced the piano with an unrelated coin. Real critic rejected it; no further random bank swaps are justified. December is complete for author review. No active production inference remains; Worker 16656 and Ollama 5800 are preserved.
+
+Ruling: extend the existing background provider with bounded free Wikimedia Commons search, initially CC0 / Public Domain only; no paid generation or automatic legal/artistic approval. Persona's local model derives the query from its own slide and critic feedback. Codex supplies no subject query or creative choice. Save immutable source bytes/hash/license metadata; expose only receipt-bound assets through the existing authenticated Worker; consume them in existing Canvas/IndexedDB. Other copy and renderer style stay frozen.
+
+Plan (inline, no additional agents):
+- [ ] Provider tests first: fixed hosts, bounded requests, license filtering, immutable hash cache, malformed/oversized rejection.
+- [ ] Existing research/editor generates bounded search query, discovers real candidates, selects a candidate via existing image-only patch schema; preserve completed source/writer checkpoints.
+- [ ] Existing handoff/Worker/Canvas accept only verified manifest assets and preserve provenance, with unit checks.
+- [ ] Run targeted regressions and the real resumed Persona production. Retain all prior outputs and actual critic decision; never force a pass.
+- [ ] Update this same journal with real results, remaining mission steps and launch commands.

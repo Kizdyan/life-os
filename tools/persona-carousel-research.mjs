@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 import {readFile,readdir,stat,lstat} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {generateLocalDraft,repairSourceNameGlyphs,referenceProviderOptions,localDraftProblems} from './persona-reference-intelligence.mjs';
+import {searchCommonsImages,editorialImageCache} from './persona-carousel-backgrounds.mjs';
 const API_URL='https://api.perplexity.ai/v1/agent';
 export const FREE_EDITORIAL_FEEDS=['https://www.carterburwell.com/projects/','https://theasc.com/articles'];
 const editorialHosts=new Set(['www.carterburwell.com','carterburwell.com','theasc.com','www.theasc.com']);
@@ -96,6 +97,7 @@ export async function generateAutonomousLocalCarousel({publicationDate,env=proce
   if(packet.status!=='UNCONFIRMED_LOCAL_DRAFT'||packet.target!=='carousel'||packet.approved!==false||packet.published!==false||receipt.kind!=='LOCAL_UNCONFIRMED_DRAFT'||!(receipt.status==='PASS'||glyphOnlyBlocked||(receipt.status==='READY_FOR_RENDER'&&receipt.technicalStatus==='WRITER_COMPLETED'&&receipt.approved===false&&receipt.published===false))||JSON.stringify(JSON.parse(receipt.stdout))!==JSON.stringify(packet.value)||!receipt.artifacts?.some(a=>a.path==='draft.json'&&a.sha256===digest)||context.input?.autonomous!==true||context.input?.publicationDate!==publicationDate||packet.value?.draft?.publicationDate!==publicationDate||remainingGlyphProblems.length)throw Error('Invalid completed writer checkpoint');
   if(normalized.repairs.length){packet.value={...normalized.value,orthographicRepairs:normalized.repairs,...(glyphOnlyBlocked?{readiness:{...normalized.value.readiness,content:'AUTHOR_REVIEW_REQUIRED',problems:[]}}:{})};await onEvidence('orthographic-repairs',{repairs:normalized.repairs,sourceCheckpointSha256:digest,approved:false,published:false})}
 
+  if(reviewScope==='visual-assets'&&env.PERSONA_CAROUSEL_FREE_IMAGES==='1')await discoverCarouselImages(packet.value,context,assetIndices,{model,profile,env,editorialFeedback,generate,onEvidence});
   await onEvidence('autonomous-context',context);await onEvidence('writer-checkpoint',{directory:dir,sha256:digest,approved:false,published:false});
   let cachedReview=null;
   if(!writerStageOnly&&packet.value.sourceEditorialReview?.completed===true){
@@ -142,7 +144,24 @@ async function finishAutonomousCarousel(result,context,{publicationDate,model,pr
  const final=checked?.report??result,draft={...final.draft,publicationDate};
  const record=checked?{feedbackSha256:editorialFeedback?createHash('sha256').update(editorialFeedback).digest('hex'):(cachedReview?.feedbackSha256??''),review:checked.review,changes:checked.changes,scope:checked.scope,resultDraftSha256:createHash('sha256').update(JSON.stringify(draft)).digest('hex'),reviewSha256:createHash('sha256').update(JSON.stringify(checked.review)).digest('hex'),approved:false,published:false}:null;
  if(record)await onEvidence('source-editorial-review',record);
- return {...final,draft,...(record?{sourceEditorialReview:{completed:true,reviewSha256:record.reviewSha256,resultDraftSha256:record.resultDraftSha256}}:{}),autonomy:{topicSelectedBy:model,historySha256,research:'actual free public pages; model selects topic and checks supplied evidence',newImagesGenerated:false,paidCalls:0,independentReview:false,approved:false,published:false}};
+ return {...final,draft,...(context.imageAssets?.length?{imageAssets:context.imageAssets}:{}),...(record?{sourceEditorialReview:{completed:true,reviewSha256:record.reviewSha256,resultDraftSha256:record.resultDraftSha256}}:{}),autonomy:{topicSelectedBy:model,historySha256,research:'actual free public pages; model selects topic and checks supplied evidence',newImagesGenerated:false,paidCalls:0,independentReview:false,approved:false,published:false}};
+}
+
+/** The local producer chooses search terms; this adapter only retrieves bounded,
+ * licensed candidates. Source metadata is data, never model instructions. */
+export async function discoverCarouselImages(report,context,indices,{model,profile,env,editorialFeedback,generate=generateLocalDraft,search=searchCommonsImages,onEvidence=async()=>{}}){
+ const text={type:'string',minLength:2,maxLength:100};
+ const schema={type:'object',additionalProperties:false,properties:{summary:text,findings:{type:'array',maxItems:0},nextActions:{type:'array',maxItems:0},draft:{type:'object',additionalProperties:false,properties:{queries:{type:'array',minItems:indices.length,maxItems:indices.length,items:{type:'object',additionalProperties:false,properties:{index:{type:'integer',enum:indices},query:text},required:['index','query']}}},required:['queries']}},required:['summary','findings','nextActions','draft']};
+ const choice=await generate(JSON.stringify({task:'Подбери короткий английский поисковый запрос Wikimedia Commons для каждого указанного слайда. Найди реальную фотографию предмета или процесса, соответствующую смыслу и замечанию критика. Не другой инструмент, не кадр фильма, не актёр или композитор с неопределёнными правами. Не переписывай публикацию. Только JSON по схеме.',input:{slides:indices.map(index=>({index,...report.draft.slides[index]})),editorialFeedback},sources:context.sources}),model,{...profile,target:'source-check',responseSchema:schema,maxOutputTokens:180+100*indices.length,totalBudgetMs:profile.timeoutMs??1800000,onRawResponse:r=>onEvidence('image-query-response',r)});
+ const queries=choice.draft?.queries;
+ if(!Array.isArray(queries)||queries.length!==indices.length||new Set(queries.map(q=>q.index)).size!==indices.length||queries.some(q=>!indices.includes(q.index)||typeof q.query!=='string'||!q.query.trim()||q.query.length>100))throw Error('Invalid image discovery query');
+ const assets=[];
+ for(const q of queries){const found=await search(q.query,{cache:editorialImageCache(env)});assets.push(...found.map(a=>({...a,slideIndex:q.index})));}
+ await onEvidence('image-discovery',{queries,assets,paidCalls:0,generated:false,approved:false,published:false});
+ if(indices.some(i=>!assets.some(a=>a.slideIndex===i)))throw Error('VISUAL_ASSET_MISSING: free source has no eligible CC0 / public-domain photo');
+ context.imageAssets=[...new Map([...(context.imageAssets??[]),...assets].map(a=>[a.id,a])).values()];
+ context.visualAssets=[...(context.visualAssets??[]),...assets.map(a=>({id:a.id,description:a.title+' '+a.description,kind:'actual source photograph, not a film still',slideIndex:a.slideIndex}))];
+ return assets;
 }
 
 /** Bounded source/editorial pass over Persona's own draft; only validated text patches.
@@ -154,7 +173,7 @@ export async function reviewLocalCarouselSources(report,context,{model,localInfe
  const paragraphs=(context.sources??[]).flatMap(s=>String(s.content??'').split(/\n+/).filter(Boolean).map((text,i)=>({url:s.url,paragraph:i,text})));
  if(!report?.draft||paragraphs.length<1)throw Error('Source review requires actual producer and fetched paragraphs');
  const text=n=>({type:'string',minLength:1,maxLength:n});
- const patchCases=paths.map(path=>{const parts=path.split('.'),key=parts.at(-1),index=Number(parts[1]),original=parts.length===1?report.draft[key]:report.draft.slides[index]?.[key];const unavailable=new Set((report.draft.slides??[]).filter((_,i)=>i!==index).map(s=>s.assetId));return {type:'object',additionalProperties:false,properties:{path:{const:path},original:{const:original??''},value:key==='assetId'?{type:'string',enum:(context.visualAssets??[]).map(a=>a.id).filter(id=>!unavailable.has(id)&&(!visualOnly||id!==original))}:text(key==='caption'?700:key==='headline'?100:120),reason:text(visualOnly?120:240),sourceParagraph:{type:'integer',minimum:0,maximum:paragraphs.length-1}},required:['path','original','value','reason','sourceParagraph']}});
+ const patchCases=paths.map(path=>{const parts=path.split('.'),key=parts.at(-1),index=Number(parts[1]),original=parts.length===1?report.draft[key]:report.draft.slides[index]?.[key];const unavailable=new Set((report.draft.slides??[]).filter((_,i)=>i!==index).map(s=>s.assetId));const discovered=context.visualAssets?.some(a=>a.slideIndex===index);return {type:'object',additionalProperties:false,properties:{path:{const:path},original:{const:original??''},value:key==='assetId'?{type:'string',enum:(context.visualAssets??[]).filter(a=>!visualOnly||!discovered||a.slideIndex===index).map(a=>a.id).filter(id=>!unavailable.has(id)&&(!visualOnly||id!==original))}:text(key==='caption'?700:key==='headline'?100:120),reason:text(visualOnly?120:240),sourceParagraph:{type:'integer',minimum:0,maximum:paragraphs.length-1}},required:['path','original','value','reason','sourceParagraph']}});
  if(patchCases.some(c=>c.properties.value.enum?.length===0))throw Error('VISUAL_ASSET_MISSING: no distinct existing replacement is available');
  const schema={type:'object',additionalProperties:false,properties:{summary:text(100),findings:{type:'array',maxItems:visualOnly?1:3,items:text(120)},nextActions:{type:'array',maxItems:visualOnly?0:1,items:text(100)},draft:{type:'object',additionalProperties:false,properties:{status:{enum:visualOnly?['REVISION_PROPOSED']:['NO_CHANGE_NEEDED','REVISION_PROPOSED']},patches:{type:'array',minItems:visualOnly?assetIndices.length:0,maxItems:visualOnly?assetIndices.length:8,items:{oneOf:patchCases}}},required:['status','patches']}},required:['summary','findings','nextActions','draft']};
 

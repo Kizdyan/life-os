@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import {storeObservationPacket,readObservationPackets} from './persona-publication-inbox.mjs';
-import {readEditorialHandoffs} from './persona-editorial-handoff.mjs';
+import {readEditorialHandoffs,readEditorialProductionAsset} from './persona-editorial-handoff.mjs';
 import {reviewCarouselVisual} from './persona-carousel-visual-review.mjs';
 import {indexReferences,referenceProviderOptions} from './persona-reference-intelligence.mjs';
 import {indexReferenceVideos} from './persona-reference-video.mjs';
@@ -528,6 +528,11 @@ export function createPersonaMediaWorker(config=parseWorkerArgs(process.argv.sli
    }
    if(req.method==='GET'&&url.pathname==='/editorial-production'){
     respond(res,200,await readEditorialHandoffs((config.apiEnv??process.env).PERSONA_EDITORIAL_HANDOFF_DIR));return;
+   }
+   const productionAsset=/^\/editorial-production\/([a-f0-9-]{36}-[A-Za-z0-9_-]{1,80})\/asset\/([a-f0-9]{64})$/.exec(url.pathname);
+   if(req.method==='GET'&&productionAsset){
+    const result=await readEditorialProductionAsset(config.apiEnv??process.env,productionAsset[1],productionAsset[2]);
+    res.writeHead(200,{'Content-Type':result.mime,'Content-Length':result.bytes.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(result.bytes);return;
    }
    if(url.pathname.startsWith('/production-queue')){
     if(!queueRoot)fail('Production queue is disabled; existing manual tools remain available');

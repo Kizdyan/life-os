@@ -1,7 +1,59 @@
 // Server-only provider. Library fallback never requires credentials or network.
-import {readFile} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,lstat} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {join,resolve} from 'node:path';
 import {inflateSync} from 'node:zlib';
 const config=JSON.parse(await readFile(new URL('../config/carousel-backgrounds.json',import.meta.url),'utf8'));
+export function editorialImageCache(env=process.env){
+ if(env.PERSONA_EDITORIAL_IMAGE_CACHE_DIR)return resolve(env.PERSONA_EDITORIAL_IMAGE_CACHE_DIR);
+ if(!env.PERSONA_EDITORIAL_HANDOFF_DIR)throw Error('Editorial image cache not configured');
+ return resolve(env.PERSONA_EDITORIAL_HANDOFF_DIR,'../image-cache');
+}
+const imageHash=bytes=>createHash('sha256').update(bytes).digest('hex');
+async function limitedBytes(response,limit){
+ if(!response.ok)throw Error('Commons HTTP '+response.status);
+ if(Number(response.headers.get('content-length'))>limit)throw Error('Commons response too large');
+ const reader=response.body.getReader(),chunks=[];let size=0;
+ try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>limit)throw Error('Commons response too large');chunks.push(value)}}finally{await reader.cancel().catch(()=>{})}
+ return Buffer.concat(chunks);
+}
+function photoBytes(bytes,mime){return bytes.length>=1024&&(mime==='image/jpeg'?bytes[0]===255&&bytes[1]===216&&bytes[2]===255&&bytes.at(-2)===255&&bytes.at(-1)===217:mime==='image/png'&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))}
+const plain=value=>String(value??'').replace(/<[^>]*>/g,' ').replace(/&(?:quot|amp|lt|gt|#39);/g,x=>({'&quot;':'"','&amp;':'&','&lt;':'<','&gt;':'>','&#39;':"'"}[x])).replace(/\s+/g,' ').trim();
+function publicCommonsUrl(value,host){try{const u=new URL(value);return u.protocol==='https:'&&u.hostname===host&&!u.username&&!u.password&&!u.port?u.href:null}catch{return null}}
+export function validCommonsAsset(a){
+ return a?.provider==='wikimedia-commons'&&a.generated===false&&/^[a-f0-9]{64}$/.test(a.sha256??'')&&a.id==='commons-'+a.sha256&&['CC0','Public domain'].includes(a.license)&&['image/jpeg','image/png'].includes(a.mime)&&a.width>=900&&a.height>=600&&a.width<=20000&&a.height<=20000&&Number.isFinite(Date.parse(a.fetchedAt))&&typeof a.author==='string'&&a.author.length<=1000&&typeof a.title==='string'&&a.title.length<=500&&Boolean(publicCommonsUrl(a.sourceUrl,'commons.wikimedia.org'))&&Boolean(publicCommonsUrl(a.downloadUrl,'upload.wikimedia.org'));
+}
+/** Free source photography, never image generation. Only CC0 / public-domain files;
+ * author review of source, suitability and other rights remains mandatory. */
+export async function searchCommonsImages(query,{cache,fetchImpl=fetch}={}){
+ if(typeof query!=='string'||!query.trim()||query.length>160||/[\x00-\x1f]/.test(query))throw Error('Invalid Commons query');
+ if(!cache)throw Error('Editorial image cache not configured');
+ const api=new URL('https://commons.wikimedia.org/w/api.php');
+ api.search=new URLSearchParams({action:'query',generator:'search',gsrsearch:query,gsrnamespace:'6',gsrlimit:'4',prop:'imageinfo',iiprop:'url|extmetadata|size|mime',iiurlwidth:'1600',format:'json'}).toString();
+ const options=()=>({redirect:'error',signal:AbortSignal.timeout(20000),headers:{'User-Agent':'PersonaEditorial/1.0 (source-backed draft review)'}});
+ const data=JSON.parse((await limitedBytes(await fetchImpl(api.href,options()),1024*1024)).toString('utf8'));
+ if(data.error)throw Error('Commons query rejected');
+ const assets=[];await mkdir(cache,{recursive:true});
+ for(const p of Object.values(data.query?.pages??{}).slice(0,4)){
+  const info=p.imageinfo?.[0],m=info?.extmetadata??{},license=plain(m.LicenseShortName?.value),url=info?.thumburl??info?.url;
+  if(!info||!publicCommonsUrl(url,'upload.wikimedia.org')||!publicCommonsUrl(info.descriptionurl,'commons.wikimedia.org')||!['CC0','Public domain'].includes(license)||!['image/jpeg','image/png'].includes(info.thumbmime??info.mime)||info.width<900||info.height<600||info.width>20000||info.height>20000)continue;
+  const mime=info.thumbmime??info.mime,bytes=await limitedBytes(await fetchImpl(url,options()),8*1024*1024);
+  if(!photoBytes(bytes,mime))throw Error('Invalid Commons image bytes');
+  const sha256=imageHash(bytes),asset={id:'commons-'+sha256,sha256,provider:'wikimedia-commons',generated:false,title:plain(p.title).slice(0,500),description:plain(m.ImageDescription?.value).slice(0,900),author:plain(m.Artist?.value).slice(0,1000),license,licenseUrl:plain(m.LicenseUrl?.value).slice(0,500),sourceUrl:info.descriptionurl,downloadUrl:url,mime,width:info.thumbwidth??info.width,height:info.thumbheight??info.height,fetchedAt:new Date().toISOString(),query,rightsStatus:'AUTHOR_REVIEW_REQUIRED'};
+  if(!validCommonsAsset(asset))continue;
+  const file=join(cache,sha256+(mime==='image/jpeg'?'.jpg':'.png'));
+  try{await writeFile(file,bytes,{flag:'wx'})}catch(error){if(error.code!=='EEXIST')throw error;const old=await readCommonsImage(cache,asset);if(imageHash(old.bytes)!==sha256)throw Error('Cached image hash changed')}
+  assets.push(asset);
+ }
+ return assets;
+}
+export async function readCommonsImage(cache,asset){
+ if(!cache||!validCommonsAsset(asset))throw Error('Invalid source image manifest');
+ const file=join(cache,asset.sha256+(asset.mime==='image/jpeg'?'.jpg':'.png')),s=await lstat(file);
+ if(!s.isFile()||s.isSymbolicLink()||s.size>8*1024*1024)throw Error('Invalid source image');
+ const bytes=await readFile(file);if(imageHash(bytes)!==asset.sha256||!photoBytes(bytes,asset.mime))throw Error('Source image hash mismatch');
+ return {bytes,mime:asset.mime};
+}
 // Explicitly reviewed Images API models; unknown/retired values never reach the paid endpoint.
 const imageModels=new Set(['gpt-image-1-mini','gpt-image-1.5','gpt-image-2','gpt-image-2-2026-04-21',
  'gpt-image-2.5-sunburst','gpt-image-2.5-sunburst-2026-09-08','gpt-image-2.5-flare','gpt-image-2.5-flare-2026-09-08',

@@ -1,7 +1,17 @@
 import {importFreshResearchCarousel,type ResearchPacket} from './personaResearchCarousel';
 import {validatePost} from './personaEditorialModel';
 import {productionBackground,prepareEditorialBackgrounds} from './personaProductionCarousel';
-type Handoff={id:string;sha256:string;status:string;draft:{summary?:string;draft?:Record<string,unknown>}};
+import {personaWorkerUrl} from './personaWorkerUrl';
+import {personaSha256} from './personaBrowserIntegrity';
+import {readEditorialImageByRef,saveEditorialImage} from './personaEditorialMedia';
+import type {CinematicBackground} from './personaEditorialBackgrounds';
+type SourcePhoto={id:string;sha256:string;provider:string;generated:boolean;sourceUrl:string;downloadUrl:string;title:string;author:string;license:string;licenseUrl:string;fetchedAt:string;mime:string;query:string};
+type Handoff={id:string;sha256:string;status:string;draft:{summary?:string;draft?:Record<string,unknown>;imageAssets?:SourcePhoto[]}};
+export function sourcePhotoBackground(postId:string,a:SourcePhoto):CinematicBackground{
+ const safe=(value:string,host:string)=>{try{const u=new URL(value);return u.protocol==='https:'&&u.hostname===host&&!u.username&&!u.password&&!u.port}catch{return false}};
+ if(a.provider!=='wikimedia-commons'||a.generated!==false||!/^[a-f0-9]{64}$/.test(a.sha256)||a.id!=='commons-'+a.sha256||!['CC0','Public domain'].includes(a.license)||!safe(a.sourceUrl,'commons.wikimedia.org')||!safe(a.downloadUrl,'upload.wikimedia.org')||!['image/jpeg','image/png'].includes(a.mime)||!a.query?.trim()||!Number.isFinite(Date.parse(a.fetchedAt)))throw Error('Непроверенное происхождение фотографии');
+ return {libraryId:'empty-stage',generatedRef:postId+'/bg-commons-'+a.sha256.slice(0,24),sha256:a.sha256,provenance:{provider:'wikimedia-commons',model:'MediaWiki imageinfo',prompt:a.query,createdAt:a.fetchedAt,generated:false,sourceUrl:a.sourceUrl,downloadUrl:a.downloadUrl,author:a.author,license:a.license,licenseUrl:a.licenseUrl,rightsStatus:'AUTHOR_REVIEW_REQUIRED'}};
+}
 /** Adapter for completed local producer output. All source/author gates remain false. */
 export function importProductionHandoff(raw:unknown){
  const x=raw as Handoff;
@@ -25,7 +35,22 @@ export function importProductionHandoff(raw:unknown){
 }
 export async function prepareProductionHandoff(raw:unknown){
  const post=importProductionHandoff(raw),p=(raw as Handoff).draft.draft!;
- post.slides=post.slides.map((slide,i)=>{const asset=(p.slides as Record<string,unknown>[])[i].assetId;
-  return typeof asset==='string'?{...slide,background:productionBackground(post.id,asset)}:slide});
+ const handoff=raw as Handoff;
+ for(const [i,slide] of post.slides.entries()){
+  const id=(p.slides as Record<string,unknown>[])[i].assetId;if(typeof id!=='string')continue;
+  if(!id.startsWith('commons-')){slide.background=productionBackground(post.id,id);continue}
+  const a=handoff.draft.imageAssets?.find(v=>v.id===id);if(!a)throw Error('Отсутствует источник фотографии');
+  const bg=sourcePhotoBackground(post.id,a),existing=await readEditorialImageByRef(bg.generatedRef!);
+  let blob=existing?.blob;
+  if(!blob){
+   const health=await fetch(personaWorkerUrl+'/health',{signal:AbortSignal.timeout(5000)});if(!health.ok)throw Error('Worker недоступен');const h=await health.json();if(typeof h.token!=='string')throw Error('Worker не подтвердил доступ');
+   const response=await fetch(personaWorkerUrl+'/editorial-production/'+handoff.id+'/asset/'+a.sha256,{headers:{'X-Persona-Worker-Token':h.token},signal:AbortSignal.timeout(20000)});if(!response.ok)throw Error('Фотография недоступна');blob=await response.blob();
+  }
+  if(blob.size>8*1024*1024||await personaSha256(await blob.arrayBuffer())!==a.sha256)throw Error('SHA-256 фотографии не совпадает');
+  // Decode before storing; hash alone is not proof of a usable image.
+  const bitmap=await createImageBitmap(blob);if(bitmap.width<900||bitmap.height<600){bitmap.close();throw Error('Недостаточное разрешение фотографии')}bitmap.close();
+  if(!existing)await saveEditorialImage(post.id,bg.generatedRef!.split('/')[1],new File([blob],a.id+(a.mime==='image/png'?'.png':'.jpg'),{type:a.mime}));
+  slide.background=bg;
+ }
  validatePost(post);return prepareEditorialBackgrounds(post);
 }
