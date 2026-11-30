@@ -73,3 +73,8 @@ test('critic requests bounded opinion strings and preserves invalid raw replies 
  let raw;const bad={...opinion,summary:'x'.repeat(401)};
  await assert.rejects(reviewCarouselVisual({request,model:'vision',onRawResponse:async value=>{raw=value},fetchImpl:async(url,init)=>{if(url.endsWith('/show'))return {ok:true,json:async()=>({capabilities:['vision']})};const schema=JSON.parse(init.body).format;assert.equal(schema.properties.summary.maxLength,400);assert.equal(schema.properties.issues.items.properties.observation.maxLength,240);assert.equal(schema.properties.issues.items.properties.change.maxLength,240);return {ok:true,json:async()=>({message:{content:JSON.stringify(bad)}})}}}),/invalid_visual_opinion/);assert.equal(JSON.parse(raw.message.content).summary.length,401);
 });
+
+
+test('one malformed critic reply is repaired once with raw evidence retained',async()=>{
+ let calls=0,raw=0;const result=await reviewCarouselVisual({request,model:'vision',onRawResponse:async()=>{raw++},fetchImpl:async(url,init)=>{if(url.endsWith('/show'))return {ok:true,json:async()=>({capabilities:['vision']})};calls++;if(calls===2)assert.match(JSON.parse(init.body).messages[0].content,/предыдущий ответ/iu);return {ok:true,json:async()=>({message:{content:calls===1?'broken JSON':JSON.stringify(opinion)}})}}});assert.equal(calls,2);assert.equal(raw,2);assert.equal(result.approved,false);
+});

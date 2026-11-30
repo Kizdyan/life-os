@@ -121,12 +121,17 @@ Private root: `G:/Persona-Local-Intelligence/production/20261130-autonomous/run/
 
 - November 30: `f0af2c4b-d6bd-4eae-8777-d08b3b70b9d7-CAROUSEL-2026-11-30/export/` contains Persona's five PNGs, contact sheet, caption, sources/provenance, music proposal and ZIP. Browser QA passed; all five real-PNG critic opinions exist. Status NEEDS_REVISION: the charango slide selected a piano photo.
 - Its automatic correction `bf9bf11c-69f5-4275-abed-2615454781ac-CAROUSEL-CORRECTION` retained two actual model replies, but both were rejected for mismatched original fields. A Windows shared-state rename error masked the final failure. Do not regenerate the completed writer or five critic opinions. Resume the verified November producer after the kernel cutover.
-- December 1: `34153dde-9651-41de-8a4a-a2790c1a3a9d-CAROUSEL-2026-12-01` resumed its actual completed writing after the exact source-bound `Кeanu` glyph repair. Persona completed source editing and another five-PNG Canvas export. Its sequential real-PNG review is still running under PID 20132; do not duplicate or interrupt it. A completed second production cycle is not yet claimed.
+- December 1: `34153dde-9651-41de-8a4a-a2790c1a3a9d-CAROUSEL-2026-12-01` resumed its actual completed writing after the exact source-bound `Кeanu` glyph repair. Persona completed source editing and another five-PNG Canvas export. Its five actual PNG critic reviews completed at 16:25 Moscow: task DONE, AUTHOR_REVIEW_REQUIRED, approved=false, published=false. This is one completed legacy-kernel production continuation, not two accepted new-kernel cycles. No duplicate execution is needed.
 - Images are selected from existing provenance-backed illustrations, not newly generated. Original ten author references remain immutable. Music is a proposal with rights unconfirmed; no copyrighted audio is attached and nothing is published.
 
 ### Next permitted sequence
 
-1. Let the active December review finish; preserve its final state and artifacts.
+1. December review completed; preserve its final state and artifacts. Update the existing Worker only after confirming the process has ended.
 2. When no browser export is active, update the existing Worker to support producer receipts (no Ollama/Hermes restart), then resume the verified November producer with the corrected source-edit schema. Reuse its saved PNG opinions.
 3. Verify real export completion, heartbeat, interruption recovery and independent per-job state on the new kernel. Only then accept Stage 1 and require two actual completed cycles for Stage 2.
 4. Continue the existing queue toward a five-workday reserve, then AI Capacity / Hermes qualification and the remaining mission stages in order. Do not treat these future steps as implemented. Cloud application subscriptions are not API authorization. No paid API, main changes, author approval, publication or shutdown is authorized by this checkpoint.
+
+
+### 16:25 — first material available; kernel cutover next
+
+December 1 completed with five PNGs, exact mobile preview/export hashes, contact sheet, public caption, source/provenance records, music proposal and ZIP. Machine outcome AUTHOR_REVIEW_REQUIRED; no author approval/publication. November 30 still requires the unfinished image correction. Source/critic malformed responses now get at most one structural repair; every raw response is retained, a second failure blocks, and critic repair shares the original request deadline. Targeted kernel suite: 74 PASS; editor suite: 24 PASS; TypeScript clean. Latest code/CI still must be verified after committing this follow-up.
