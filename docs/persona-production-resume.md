@@ -26,7 +26,7 @@ Editorial remarks can be passed with `--editorial-feedback PRIVATE_FEEDBACK_JSON
 node --env-file=PRIVATE_RUNTIME_ENV tools/persona-local-batch.mjs --night --carousel-date 2026-12-01 --output PRIVATE_DATED_JOB_DIR --max-tasks 1 --wait-for-slot
 ```
 
-`--wait-for-slot` waits at most two hours for the existing shared lock, without model calls or task changes while busy. Without this flag a busy slot fails immediately. `--prepare-only` creates and validates the queue/context without model requests. The context contains only the production workflow and date; Persona selects the topic and writes/reviews the content itself. Existing jobs and DONE tasks are preserved. Export dates come from the job, not a hardcoded date.
+`--wait-for-slot` waits at most four hours for the existing shared lock, without model calls or task changes while busy. Without this flag a busy slot fails immediately. `--prepare-only` creates and validates the queue/context without model requests. The context contains only the production workflow and date; Persona selects the topic and writes/reviews the content itself. Existing jobs and DONE tasks are preserved. Export dates come from the job, not a hardcoded date.
 
 Verified pending drafts are excluded from duplicate topic/source selection, separately from provider-reported publication history. Unused actual fetched sources can be reused for up to 72 hours with the original fetch time and provenance; this is explicitly a cache hit, not a new web verification. Otherwise bounded free-source discovery is used.
 
