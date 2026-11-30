@@ -4,9 +4,22 @@ Only two job-scoped tools are exposed. The existing Node executor owns the hard
 process deadline/lease; this module additionally bounds SDK turns and output.
 """
 from __future__ import annotations
-import argparse, hashlib, json, os, pathlib, socket, sys, time, faulthandler
+import argparse, hashlib, json, os, pathlib, socket, sys, time, faulthandler, uuid
 
 def sha(raw): return hashlib.sha256(raw).hexdigest()
+
+def record_attempt(root, value):
+    # Preserve the initial receipt and every later bounded attempt. A retry must
+    # not replace its actual outcome with FileExistsError in the finally block.
+    path=root/'attempt-finished.json'
+    try:
+        stream=path.open('x',encoding='utf-8')
+    except FileExistsError:
+        path=root/('attempt-finished-'+uuid.uuid4().hex+'.json')
+        stream=path.open('x',encoding='utf-8')
+    with stream:
+        json.dump(value,stream);stream.flush();os.fsync(stream.fileno())
+    return path
 
 class CheckedJobFiles:
     def __init__(self, directory, input_sha256):
@@ -108,6 +121,6 @@ def main():
         with (root/'hermes-result.json').open('x',encoding='utf-8') as stream:json.dump(output,stream,ensure_ascii=False,indent=2)
         print(json.dumps(output,ensure_ascii=False))
     finally:
-        with (root/'attempt-finished.json').open('x',encoding='utf-8') as stream:json.dump({'elapsedSeconds':time.monotonic()-started,'savedResultExists':(root/'result-evidence.json').exists(),'approved':False,'published':False},stream)
+        record_attempt(root,{'elapsedSeconds':time.monotonic()-started,'savedResultExists':(root/'result-evidence.json').exists(),'approved':False,'published':False})
 
 if __name__=='__main__':main()

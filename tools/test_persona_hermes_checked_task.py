@@ -19,6 +19,13 @@ class CheckedFilesTests(unittest.TestCase):
   f=self.files();(self.root/'input.json').write_text('tampered')
   with self.assertRaises(ValueError):f.read_input()
   with self.assertRaises(ValueError):f.save_result('short')
+ def test_retried_attempts_preserve_the_first_receipt_without_masking_original_error(self):
+  module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+  first=module.record_attempt(self.root,{'elapsedSeconds':1,'savedResultExists':False})
+  original=first.read_bytes()
+  second=module.record_attempt(self.root,{'elapsedSeconds':2,'savedResultExists':True})
+  self.assertNotEqual(first,second);self.assertEqual(first.read_bytes(),original)
+  self.assertIn('true',second.read_text(encoding='utf-8'))
 if __name__=='__main__':unittest.main()
 
 
