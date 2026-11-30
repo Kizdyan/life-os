@@ -6,7 +6,7 @@
 import {createHash} from 'node:crypto';
 import {readFile,readdir,stat,lstat} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
-import {generateLocalDraft,referenceProviderOptions,localDraftProblems} from './persona-reference-intelligence.mjs';
+import {generateLocalDraft,repairSourceNameGlyphs,referenceProviderOptions,localDraftProblems} from './persona-reference-intelligence.mjs';
 const API_URL='https://api.perplexity.ai/v1/agent';
 export const FREE_EDITORIAL_FEEDS=['https://www.carterburwell.com/projects/','https://theasc.com/articles'];
 const editorialHosts=new Set(['www.carterburwell.com','carterburwell.com','theasc.com','www.theasc.com']);
@@ -91,7 +91,11 @@ export async function generateAutonomousLocalCarousel({publicationDate,env=proce
   const context=JSON.parse((await load('autonomous-context.json')).raw);
   const digest=createHash('sha256').update(raw).digest('hex');let editorialFeedback='';
   if(env.PERSONA_EDITORIAL_FEEDBACK_FILE){const path=resolve(env.PERSONA_EDITORIAL_FEEDBACK_FILE);if((await stat(path)).size>6000)throw Error('Editorial feedback too large');const f=JSON.parse(await readFile(path,'utf8'));if(f.producerSha256!==digest||f.publicationDate!==publicationDate||!Array.isArray(f.remarks)||!f.remarks.length||f.remarks.length>8||f.remarks.some(r=>typeof r!=='string'||!r.trim()||r.length>600))throw Error('Editorial feedback does not match writer checkpoint');editorialFeedback=JSON.stringify(f.remarks)}
-  if(packet.status!=='UNCONFIRMED_LOCAL_DRAFT'||packet.target!=='carousel'||packet.approved!==false||packet.published!==false||receipt.kind!=='LOCAL_UNCONFIRMED_DRAFT'||receipt.status!=='PASS'||JSON.stringify(JSON.parse(receipt.stdout))!==JSON.stringify(packet.value)||!receipt.artifacts?.some(a=>a.path==='draft.json'&&a.sha256===digest)||context.input?.autonomous!==true||context.input?.publicationDate!==publicationDate||packet.value?.draft?.publicationDate!==publicationDate||localDraftProblems(packet.value,'carousel',context).length)throw Error('Invalid completed writer checkpoint');
+  const normalized=repairSourceNameGlyphs(packet.value,context),remainingGlyphProblems=localDraftProblems(normalized.value,'carousel',context);
+  const glyphOnlyBlocked=receipt.status==='BLOCKED'&&receipt.technicalStatus==='COMPLETED'&&receipt.contentStatus==='BLOCKED'&&normalized.repairs.length>0&&packet.value.readiness?.problems?.length>0&&packet.value.readiness.problems.every(p=>p==='MIXED_CYRILLIC_GLYPHS')&&!remainingGlyphProblems.length;
+  if(packet.status!=='UNCONFIRMED_LOCAL_DRAFT'||packet.target!=='carousel'||packet.approved!==false||packet.published!==false||receipt.kind!=='LOCAL_UNCONFIRMED_DRAFT'||!(receipt.status==='PASS'||glyphOnlyBlocked)||JSON.stringify(JSON.parse(receipt.stdout))!==JSON.stringify(packet.value)||!receipt.artifacts?.some(a=>a.path==='draft.json'&&a.sha256===digest)||context.input?.autonomous!==true||context.input?.publicationDate!==publicationDate||packet.value?.draft?.publicationDate!==publicationDate||remainingGlyphProblems.length)throw Error('Invalid completed writer checkpoint');
+  if(normalized.repairs.length){packet.value={...normalized.value,orthographicRepairs:normalized.repairs,...(glyphOnlyBlocked?{readiness:{...normalized.value.readiness,content:'AUTHOR_REVIEW_REQUIRED',problems:[]}}:{})};await onEvidence('orthographic-repairs',{repairs:normalized.repairs,sourceCheckpointSha256:digest,approved:false,published:false})}
+
   await onEvidence('autonomous-context',context);await onEvidence('writer-checkpoint',{directory:dir,sha256:digest,approved:false,published:false});
   let cachedReview=null;
   if(packet.value.sourceEditorialReview?.completed===true){

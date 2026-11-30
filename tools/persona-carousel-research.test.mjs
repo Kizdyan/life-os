@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,writeFile,mkdir} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile,mkdir,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {generatePersonaCarouselResearch,discoverLocalEditorialSources,generateAutonomousLocalCarousel,reviewLocalCarouselSources,loadLocalPublicationHistory} from './persona-carousel-research.mjs';
@@ -206,7 +206,7 @@ test('completed writer and completed editorial stage resume without repeating co
  const {createHash}=await import('node:crypto'),hash=v=>createHash('sha256').update(typeof v==='string'?v:JSON.stringify(v)).digest('hex');
  const dir=await mkdtemp(join(tmpdir(),'writer-stage-resume-'));let reviews=0;const saved={};
  try{
-  const source={url:'https://theasc.com/articles/fixture',content:'Actual fixture evidence.'},context={input:{autonomous:true,publicationDate:'2026-11-30',selectedTopic:{workTitle:'Film'}},sources:[source],visualAssets:[1,2,3,4,5].map(i=>({id:'asset-'+i}))};
+  const source={url:'https://theasc.com/articles/fixture',content:'Actual fixture evidence. Keanu Reeves.'},context={input:{autonomous:true,publicationDate:'2026-11-30',selectedTopic:{workTitle:'Film'}},sources:[source],visualAssets:[1,2,3,4,5].map(i=>({id:'asset-'+i}))};
   const report={draft:{title:'Fixture',angle:'Fixture angle',caption:'Fixture caption.',musicProposal:'Rights unknown.',publicationDate:'2026-11-30',slides:[1,2,3,4,5].map(i=>({headline:i===1?'Film':'Detail '+i,body:'Complete detail.',sourceUrls:[source.url],assetId:'asset-'+i})),grounding:[1,2,3,4,5].map(index=>({index,sourceUrl:source.url,quote:'Actual fixture'}))},readiness:{content:'AUTHOR_REVIEW_REQUIRED'}};
   await writeFile(join(dir,'autonomous-context.json'),JSON.stringify(context));await writeFile(join(dir,'writer-result.json'),JSON.stringify(report));await writeFile(join(dir,'writer-stage.json'),JSON.stringify({kind:'LOCAL_WRITER_STAGE',status:'COMPLETED',reportSha256:hash(report),approved:false,published:false}));
   const options={publicationDate:'2026-11-30',env:{PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR:dir,PERSONA_CAROUSEL_VISION_MODEL:'local',PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:11435'},generate:async()=>{throw Error('Must not repeat writer')},historyLoader:async()=>{throw Error('Must not reload history')},discover:async()=>{throw Error('Must not repeat research')},sourceReviewer:async report=>{reviews++;return {report,review:{summary:'Checked'},changes:[],scope:'SAME_MODEL'}},onEvidence:async(n,v)=>{saved[n]=v}};
@@ -218,6 +218,8 @@ test('completed writer and completed editorial stage resume without repeating co
   const feedbackOptions={...options,env:{...options.env,PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR:completed,PERSONA_EDITORIAL_FEEDBACK_FILE:feedbackPath},sourceReviewer:async(value,ctx,opts)=>{reviews++;assert.match(opts.editorialFeedback,/Clarify professional/);if(reviews===2)throw Error('SOURCE_COVER_CONTEXT: restore participant role');return {report:value,review:{summary:'Remarks checked'},changes:[],scope:'SAME_MODEL'}}};
   await generateAutonomousLocalCarousel(feedbackOptions);assert.equal(reviews,3,'new remarks invalidate only editorial stage; invalid proposal has one bounded retry');
   await writeFile(feedbackPath,JSON.stringify({producerSha256:'0'.repeat(64),publicationDate:'2026-11-30',remarks:['Clarify context.']}));await assert.rejects(generateAutonomousLocalCarousel(feedbackOptions),/feedback does not match/);assert.equal(reviews,3);
+  const glyphDir=join(dir,'glyph-blocked');await mkdir(glyphDir);const blockedReport={...report,draft:{...report.draft,caption:'В кадре Кeanu Reeves.'},readiness:{content:'BLOCKED',problems:['MIXED_CYRILLIC_GLYPHS']}};const blockedRaw=JSON.stringify({status:'UNCONFIRMED_LOCAL_DRAFT',target:'carousel',value:blockedReport,approved:false,published:false});await writeFile(join(glyphDir,'draft.json'),blockedRaw);await writeFile(join(glyphDir,'execution.json'),JSON.stringify({kind:'LOCAL_UNCONFIRMED_DRAFT',status:'BLOCKED',technicalStatus:'COMPLETED',contentStatus:'BLOCKED',stdout:JSON.stringify(blockedReport),artifacts:[{path:'draft.json',sha256:hash(blockedRaw)}]}));await writeFile(join(glyphDir,'autonomous-context.json'),JSON.stringify(context));
+  const repaired=await generateAutonomousLocalCarousel({...options,env:{...options.env,PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR:glyphDir},sourceReviewer:async value=>{assert.equal(value.draft.caption,'В кадре Keanu Reeves.');return {report:value,review:{summary:'Checked actual source'},changes:[],scope:'SAME_MODEL'}}});assert.equal(repaired.readiness.content,'AUTHOR_REVIEW_REQUIRED');assert.equal(JSON.parse(await readFile(join(glyphDir,'draft.json'),'utf8')).value.draft.caption,'В кадре Кeanu Reeves.');
   await writeFile(join(dir,'writer-result.json'),JSON.stringify({...report,summary:'Tampered'}));await assert.rejects(generateAutonomousLocalCarousel(options),/checkpoint/);assert.equal(reviews,3);
  }finally{await rm(dir,{recursive:true,force:true})}
 });

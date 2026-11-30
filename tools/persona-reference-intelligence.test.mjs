@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:http';
-import {indexReferences,retrieveReferenceFrames,validateFrameFeatures,describeReferenceFrame,referenceProviderOptions,referenceMemoryGuard,generateLocalDraft,localDraftProblems,isolateLocalDraftContext,localCarouselSchema,localDraftRevisionDiagnostics} from './persona-reference-intelligence.mjs';
+import {indexReferences,retrieveReferenceFrames,validateFrameFeatures,describeReferenceFrame,referenceProviderOptions,referenceMemoryGuard,generateLocalDraft,localDraftProblems,isolateLocalDraftContext,localCarouselSchema,localDraftRevisionDiagnostics,repairSourceNameGlyphs} from './persona-reference-intelligence.mjs';
 import {FOLDERS} from './persona-yandex-library.mjs';
 const feature={dimension:'typography',status:'observed',observation:'Классическая типографика',application:'Крупный заголовок'};
 const opinion={features:[feature],tags:['типографика','заголовок']};
@@ -229,4 +229,9 @@ test('autonomous source anchors are selected from actual bounded source fragment
 test('revision diagnostics locate reproduced mixed glyphs and agreement without editing the draft',()=>{
  const value={draft:{caption:'Публичная подпись.',slides:[{headline:'Тайна',body:'Музыка Рapa Нui на андском лютне.'}]}},before=JSON.stringify(value);
  const d=localDraftRevisionDiagnostics(value);assert.ok(d.some(x=>x.invalidToken==='Рapa'&&x.field==='slides[0].body'));assert.ok(d.some(x=>x.invalidToken==='Нui'));assert.ok(d.some(x=>x.invalidToken==='на андском лютне'));assert.equal(JSON.stringify(value),before);
+});
+
+
+test('repairs only a mixed-script proper name whose complete Latin spelling exists in the supplied source',()=>{
+ const value={draft:{caption:'Роль играет Кeanu Reeves. Сaмый сильный кадр.',slides:[{headline:'Другой кадр',body:'Неизвестный Kиану.'}]}};const before=JSON.stringify(value),result=repairSourceNameGlyphs(value,{sources:[{content:'Keanu Reeves plays the character.'}]});assert.equal(result.value.draft.caption,'Роль играет Keanu Reeves. Сaмый сильный кадр.');assert.equal(result.repairs.length,1);assert.equal(result.repairs[0].field,'caption');assert.equal(JSON.stringify(value),before);assert.equal(repairSourceNameGlyphs(value,{sources:[]}).repairs.length,0);assert.equal(result.value.draft.slides[0].body,value.draft.slides[0].body,'Never guess transliteration or edit unsupported words');
 });

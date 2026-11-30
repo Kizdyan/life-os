@@ -115,6 +115,20 @@ export async function probeReferenceHeadroom(model,options){
  return referenceMemoryGuard({installed,runtime,model,contextLength:provider.contextLength,availableRamBytes:freemem()});
  }catch(error){throw Object.assign(Error(error.message),{code:'LOCAL_REFERENCE_RESOURCE_BLOCKED'})}
 }
+/** Mechanical glyph repair only when a complete original proper name exists verbatim in a supplied source. */
+export function repairSourceNameGlyphs(report,context={}){
+ const value=structuredClone(report),repairs=[],source=(context.sources??[]).map(s=>s.content??'').join('\n');
+ const lookalikes={'А':'A','В':'B','С':'C','Е':'E','Н':'H','К':'K','М':'M','О':'O','Р':'P','Т':'T','Х':'X','У':'Y','а':'a','с':'c','е':'e','о':'o','р':'p','х':'x','у':'y'};
+ const fix=(holder,key,field)=>{if(typeof holder?.[key]!=='string')return;holder[key]=holder[key].replace(/[\p{L}]+/gu,word=>{
+  if(!/[А-Яа-яЁё]/u.test(word)||!/[A-Za-z]/.test(word))return word;
+  const candidate=[...word].map(c=>lookalikes[c]??c).join('');
+  if(!/^[A-Z][a-z]{2,}$/.test(candidate)||!new RegExp('(?<![\\p{L}])'+candidate+'(?![\\p{L}])','u').test(source))return word;
+  repairs.push({field,original:word,replacement:candidate,reason:'Exact source-named Latin token glyph repair'});return candidate;
+ })};
+ for(const key of ['title','angle','caption'])fix(value.draft,key,key);
+ for(const [i,slide] of (value.draft?.slides??[]).entries())for(const key of ['headline','body'])fix(slide,key,'slides.'+i+'.'+key);
+ return {value,repairs};
+}
 export function localDraftProblems(value,target,context={}){
  if(target!=='carousel')return [];
  const p=value?.draft,problems=[];if(!p||typeof p!=='object')return ['DRAFT_MISSING'];
@@ -188,7 +202,7 @@ export async function generateLocalDraft(prompt,model,options){
  const totalBudgetMs=options.totalBudgetMs??provider.timeoutMs;
  if(!Number.isInteger(totalBudgetMs)||totalBudgetMs<1000||totalBudgetMs>3600000)throw Error('Invalid total local draft deadline');
  const context=carousel?JSON.parse(prompt):{},deadline=Date.now()+totalBudgetMs;
- let value,problems=[],previous='',firstRound=0;const attempts=[];
+ let value,problems=[],previous='',firstRound=0;const attempts=[],glyphRepairs=[];
  const checkpoint=options.resumeCheckpoint;
  const revisionNotes=options.revisionNotes??'';
  if(revisionNotes&&(!checkpoint||!bounded(revisionNotes,2000)))throw Error('Invalid checkpoint revision notes');
@@ -216,10 +230,11 @@ export async function generateLocalDraft(prompt,model,options){
   if(!value||typeof value.summary!=='string'||!Array.isArray(value.findings)||!Array.isArray(value.nextActions)||!value.draft||typeof value.draft!=='object'){
    if(carousel&&round===0){problems=['INVALID_RESULT_SCHEMA'];attempts.push({round:1,sha256:hash(previous),problems});continue}throw Error('Invalid local draft result');
   }
+  if(carousel){const normalized=repairSourceNameGlyphs(value,context);value=normalized.value;glyphRepairs.push(...normalized.repairs);previous=JSON.stringify(value)}
   problems=localDraftProblems(value,target,context);attempts.push({round:round+1,sha256:hash(previous),problems});
   await options.onCheckpoint?.({version:1,round:round+1,model,contextSha256:hash(prompt),value,problems,approved:false,published:false});
  }
- return carousel?{...value,readiness:{technical:'COMPLETED',content:problems.length?'BLOCKED':'AUTHOR_REVIEW_REQUIRED',problems,attempts,independence:'SAME_MODEL_NOT_INDEPENDENT',approved:false,published:false}}:value;
+ return carousel?{...value,...(glyphRepairs.length?{orthographicRepairs:glyphRepairs}:{}),readiness:{technical:'COMPLETED',content:problems.length?'BLOCKED':'AUTHOR_REVIEW_REQUIRED',problems,attempts,independence:'SAME_MODEL_NOT_INDEPENDENT',approved:false,published:false}}:value;
 }
 export function validateFrameFeatures(raw){
  if(!raw||typeof raw!=='object'||!Array.isArray(raw.features)||raw.features.length>DIMENSIONS.length||
