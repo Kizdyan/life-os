@@ -49,6 +49,7 @@ const visualLabels:{id:EditorialPreset;name:string}[]=[
  {id:'chocolate-graphite',name:'Шоколад / графит'}
 ];
 const status=(post:EditorialPost)=>editorialStageLabel(post);
+const productionStageLabels:Record<string,string>={AWAITING_AUTHOR_REVIEW:'Пять слайдов готовы · ожидают решения автора',EXPORT_COMPLETE_NEEDS_REVISION:'Экспорт готов · есть замечания',EXPORT_FAILED:'Черновик сохранён · экспорт прерван',EXPORT_EVIDENCE_INCOMPLETE:'Черновик сохранён · комплект экспорта требует проверки',SUPERSEDED_BY_CORRECTION:'Исходный черновик сохранён · есть исправленная редакция'};
 const CHECKLIST_TEXT=[
  'Каждый слайд читается за ≤4 секунды на телефоне при 1080×1350.',
  'Первый слайд создаёт вопрос или напряжение, а не резюмирует тему.',
@@ -141,6 +142,10 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
    if(data.version!==1||!Array.isArray(data.items))throw Error('Неверный формат производственного архива');setProductionResults(data.items);
    setProductionMessage(data.status==='NOT_CONFIGURED'?'Папка результатов производства не подключена к Worker.':data.items.length?'Доступны результаты. Проверка источников и утверждение остаются за автором.':'Производитель пока не сохранил завершённую карусель. Новая генерация не запускалась.');
   }catch(e){setProductionMessage((e as Error).message)}
+ }
+ async function openProductionResult(raw:unknown){
+  try{const ready=await prepareProductionHandoff(raw);const existing=loadEditorialStore(localStorage).posts.find(p=>p.id===ready.id);if(!existing)onCreate(ready);onSelect(ready.id)}
+  catch(e){setProductionMessage('Нужна доработка производственного результата: '+(e as Error).message)}
  }
  const [researchTheme,setResearchTheme]=useState('');
  const [researchBusy,setResearchBusy]=useState(false);
@@ -631,12 +636,10 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
     <button type="button" onClick={()=>void loadProductionResults()}>Получить результаты производства</button>
     {productionMessage&&<p role="status">{productionMessage}</p>}
     {productionResults.map((raw,i)=>{
-     const item=raw as {id?:string;status?:string;productionStage?:string;blockers?:string[];draft?:{draft?:{title?:string;publicationDate?:string};sourceEditorialReview?:unknown}};
-     const labels:Record<string,string>={CAPTION_MISSING:'Нет общей подписи',SLIDES_INCOMPLETE:'Слайды не завершены',SOURCE_REVIEW_REQUIRED:'Источники не подтверждены',AUTHOR_REVIEW_REQUIRED:'Ожидает решения автора',IMAGE_ASSETS_NOT_VERIFIED:'Нет проверенного комплекта изображений',MUSIC_SELECTION_NOT_VERIFIED:'Музыка не подтверждена'};
-     return <div key={item.id??i} data-handoff-id={item.id}><strong>{typeof item.draft?.draft?.title==='string'?item.draft.draft.title:'Карусель'}</strong><p>{item.status==='UNCONFIRMED'?(item.productionStage==='AWAITING_AUTHOR_REVIEW'?'Экспорт готов · ожидает автора':item.productionStage==='EXPORT_COMPLETE_NEEDS_REVISION'?'Экспорт готов · есть замечания':item.productionStage==='EXPORT_FAILED'?'Черновик сохранён · экспорт прерван':item.draft?.sourceEditorialReview?'Текст проверен локально · экспорт не подтверждён':'Черновик · ожидает автора'):'Незавершённый результат'}{typeof item.draft?.draft?.publicationDate==='string'?' · '+item.draft.draft.publicationDate:''}</p>{item.blockers?.map(code=><p key={code}>{labels[code]??code}</p>)} <button type="button" disabled={item.status!=='UNCONFIRMED'} onClick={async()=>{
-      try{const ready=await prepareProductionHandoff(raw);const existing=loadEditorialStore(localStorage).posts.find(p=>p.id===ready.id);if(!existing)onCreate(ready);onSelect(ready.id)}
-      catch(e){setProductionMessage('Нужна доработка производственного результата: '+(e as Error).message)}
-     }}>Открыть в редакторе</button></div>;
+     const item=raw as {id?:string;status?:string;productionStage?:string;supersededBy?:string;blockers?:string[];draft?:{draft?:{title?:string;publicationDate?:string};sourceEditorialReview?:unknown}};
+     const revised=productionResults.find(v=>(v as {id?:string;status?:string}).id===item.supersededBy&&(v as {status?:string}).status==='UNCONFIRMED');
+     const labels:Record<string,string>={CAPTION_MISSING:'Нет общей подписи',SLIDES_INCOMPLETE:'Слайды не завершены',SOURCE_REVIEW_REQUIRED:'Источники ждут вашей проверки',AUTHOR_REVIEW_REQUIRED:'Ожидает решения автора',IMAGE_ASSETS_NOT_VERIFIED:'Нет проверенного комплекта изображений',IMAGE_AUTHOR_REVIEW_REQUIRED:'Изображения ждут художественного просмотра',MUSIC_SELECTION_NOT_VERIFIED:'Музыка и права на неё не подтверждены'};
+     return <div key={item.id??i} data-handoff-id={item.id}><strong>{typeof item.draft?.draft?.title==='string'?item.draft.draft.title:'Карусель'}</strong><p>{item.status==='UNCONFIRMED'?(productionStageLabels[item.productionStage??'']??(item.draft?.sourceEditorialReview?'Текст проверен локально · экспорт не подтверждён':'Черновик · ожидает автора')):'Незавершённый результат'}{typeof item.draft?.draft?.publicationDate==='string'?' · '+item.draft.draft.publicationDate:''}</p>{item.blockers?.map(code=><p key={code}>{labels[code]??code}</p>)} <button type="button" disabled={item.status!=='UNCONFIRMED'} onClick={()=>void openProductionResult(raw)}>Открыть в редакторе</button>{item.supersededBy&&<button type="button" disabled={!revised} onClick={()=>void openProductionResult(revised)}>Открыть исправленную редакцию</button>}</div>;
     })}
     <p>Новый проект в существующей редакции Persona. Источники будут помечены как непроверенные:
      одних ссылок недостаточно для публикации.</p>

@@ -240,6 +240,9 @@ export async function generateLocalDraft(prompt,model,options){
   if(carousel){const normalized=repairSourceNameGlyphs(value,context);value=normalized.value;glyphRepairs.push(...normalized.repairs);previous=JSON.stringify(value)}
   problems=localDraftProblems(value,target,context);attempts.push({round:round+1,sha256:hash(previous),problems});
   await options.onCheckpoint?.({version:1,round:round+1,model,contextSha256:hash(prompt),value,problems,approved:false,published:false});
+  // The autonomous producer has a separate mandatory source/editorial stage.
+  // Do not reserialize an already valid full draft merely to ask it again.
+  if(options.skipValidRewrite===true&&!checkpoint&&problems.length===0)break;
  }
  return carousel?{...value,...(glyphRepairs.length?{orthographicRepairs:glyphRepairs}:{}),readiness:{technical:'COMPLETED',content:problems.length?'BLOCKED':'AUTHOR_REVIEW_REQUIRED',problems,attempts,independence:'SAME_MODEL_NOT_INDEPENDENT',approved:false,published:false}}:value;
 }
