@@ -256,10 +256,3 @@ test('director brief context and completeness cannot be mistaken for a generic r
  assert.doesNotThrow(()=>isolateLocalDraftContext(JSON.stringify({task:'Original director assignment',input:{}}),'director-brief'));
  assert.ok(localDraftProblems({draft:{}},'director-brief').includes('DIRECTOR_IDEA_MISSING'));
 });
-
-test('autonomous first-slide grammar carries the actual selected work context',()=>{
- const schema=localCarouselSchema({input:{autonomous:true,selectedTopic:{workTitle:'Good Fortune'}},sources:[],visualAssets:[]});
- const first=schema.properties.draft.properties.slides.prefixItems[0];
- assert.match('Good Fortune: a precise hook',new RegExp(first.properties.headline.pattern));
- assert.ok(!new RegExp(first.properties.headline.pattern).test('An abstract hook'));
-});

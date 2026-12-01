@@ -194,12 +194,6 @@ export function localCarouselSchema(context){
  // Transport ceilings are wider than editorial limits. The content validator, not
  // token masking at character 120, requests a shorter complete sentence.
  const draft={type:'object',additionalProperties:false,properties:{title:text(240),angle:text(700),caption:text(1200),musicProposal:text(1000),slides:{type:'array',minItems:5,maxItems:5,items:{type:'object',additionalProperties:false,properties:{headline:text(200),body:{type:'string',maxLength:400},sourceUrls:{type:'array',minItems:1,maxItems:4,items:urls.length?{type:'string',enum:urls}:{type:'string'}},assetId:assets.length?{type:'string',enum:assets}:{type:'string'},interpretation:{type:'boolean'}},required:['headline','body','sourceUrls','assetId','interpretation']}}},required:['title','angle','caption','musicProposal','slides']};
- const workTitle=context.input?.selectedTopic?.workTitle;
- if(context.input?.autonomous===true&&typeof workTitle==='string'&&workTitle.trim()){
-  const first=structuredClone(draft.properties.slides.items);
-  first.properties.headline.pattern='.*'+workTitle.split('').map(c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0')).join('')+'.*';
-  draft.properties.slides.prefixItems=[first];
- }
  const fragmentCap=Math.max(1,Math.floor(120/Math.max(1,(context.sources??[]).length)));
  const sourceFragments=(context.sources??[]).flatMap(s=>{const words=String(s.content??'').replace(/\s+/g,' ').trim().split(' '),last=Math.max(0,words.length-4),count=Math.min(fragmentCap,Math.max(1,Math.ceil(words.length/4)));return Array.from({length:count},(_,i)=>words.slice(count===1?0:Math.floor(i*last/(count-1)),(count===1?0:Math.floor(i*last/(count-1)))+4).join(' '))}).filter(q=>q.length>0&&q.length<=100);
  const quoteOptions=[...new Set(sourceFragments)].slice(0,120);
