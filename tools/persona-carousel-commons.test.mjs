@@ -16,7 +16,16 @@ test('Commons supplied thumbnail host is allowlisted explicitly, arbitrary looka
 });
 test('license eligibility cannot admit off-topic search results or an empty-room brief',async()=>{
  const cache=await mkdtemp(join(tmpdir(),'commons-topic-'));let downloads=0,searches=0;const p=page();p.title='File:Ruton vacuum cleaner pic1.JPG';
- try{const assets=await searchCommonsImages('choir singers performance',{cache,fetchImpl:async url=>{if(!url.includes('/w/api.php?')){downloads++;return new Response(bytes)}searches++;return Response.json({query:{pages:{1:p}}})}});assert.deepEqual(assets,[]);assert.equal(downloads,0);assert.equal(searches,4);assert.deepEqual(await searchCommonsImages('cinematic warm lighting empty room interior',{cache,fetchImpl:async()=>{throw Error('Atmosphere-only query should return to local producer')}}),[])}finally{await rm(cache,{recursive:true,force:true})}
+ try{const assets=await searchCommonsImages('choir singers performance',{cache,fetchImpl:async url=>{if(!url.includes('/w/api.php?')){downloads++;return new Response(bytes)}searches++;return Response.json({query:{pages:{1:p}}})}});assert.deepEqual(assets,[]);assert.equal(downloads,0);assert.equal(searches,4);assert.deepEqual(await searchCommonsImages('cinematic warm lighting empty room interior',{cache,fetchImpl:async()=>{throw Error('Atmosphere-only query should return to local producer')}}),[]);p.title='File:Film Badge.jpg';assert.deepEqual(await searchCommonsImages('film director composer',{cache,fetchImpl:async url=>{assert.ok(url.includes('/w/api.php?'));return Response.json({query:{pages:{1:p}}})}}),[])}finally{await rm(cache,{recursive:true,force:true})}
+});
+test('bounded metadata search can pass irrelevant first results without exceeding four candidates',async()=>{
+ const cache=await mkdtemp(join(tmpdir(),'commons-depth-'));const pages=Object.fromEntries(Array.from({length:12},(_,i)=>{const p=page();p.title=i<4?'File:Unrelated object '+i+'.jpg':'File:Choir '+i+'.jpg';return [i,p]}));
+ try{const assets=await searchCommonsImages('choir',{cache,fetchImpl:async url=>url.includes('/w/api.php?')?Response.json({query:{pages}}):new Response(bytes)});assert.ok(assets.length>=1&&assets.length<=4)}finally{await rm(cache,{recursive:true,force:true})}
+});
+test('CC BY 4.0 retrieval is optional and requires complete attribution with canonical license',async()=>{
+ const cache=await mkdtemp(join(tmpdir(),'commons-credit-'));const p=page('CC BY 4.0');p.imageinfo[0].extmetadata.LicenseUrl.value='https://creativecommons.org/licenses/by/4.0/';
+ const fetchImpl=async url=>url.includes('/w/api.php?')?Response.json({query:{pages:{1:p}}}):new Response(bytes);
+ try{assert.deepEqual(await searchCommonsImages('fixture',{cache,fetchImpl}),[]);const assets=await searchCommonsImages('fixture',{cache,fetchImpl,env:{PERSONA_CAROUSEL_ATTRIBUTION_IMAGES:'1'}});assert.equal(assets.length,1);assert.equal(assets[0].attributionRequired,true);assert.match(assets[0].attribution,/Test author/);assert.match(assets[0].attribution,/creativecommons.org/);await readCommonsImage(cache,assets[0]);p.imageinfo[0].extmetadata.LicenseUrl.value='https://untrusted.invalid/';assert.deepEqual(await searchCommonsImages('fixture',{cache,fetchImpl,env:{PERSONA_CAROUSEL_ATTRIBUTION_IMAGES:'1'}}),[])}finally{await rm(cache,{recursive:true,force:true})}
 });
 test('free Commons image source records exact bytes/provenance; cache rejects tampering',async()=>{
  const cache=await mkdtemp(join(tmpdir(),'persona-commons-'));let calls=0;

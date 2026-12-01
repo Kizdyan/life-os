@@ -295,6 +295,10 @@ test('partial retrieval refines only missing indices and saves a complete recove
  const result=await discoverCarouselImages({draft:{slides:[{headline:'First'},{headline:'Second'}]}},{visualAssets:[]},[0,1],{model:'local',profile:{},env:{PERSONA_EDITORIAL_HANDOFF_DIR:'/test/run'},generate:async(p,m,o)=>{calls++;if(calls===1)return {draft:{queries:[{index:0,query:'available'},{index:1,query:'missing'}]}};assert.equal(o.responseSchema.properties.draft.properties.queries.minItems,1);assert.deepEqual(o.responseSchema.properties.draft.properties.queries.items.properties.index.enum,[1]);return {draft:{queries:[{index:1,query:'revised'}]}}},search:async q=>q==='missing'?[]:[{id:q,title:q,description:q}],onEvidence:async(n,v)=>{if(n==='image-query-refinement')saved=v}});
  assert.equal(result.length,2);assert.equal(calls,2);assert.deepEqual(saved.choice.draft.queries,[{index:0,query:'available'},{index:1,query:'revised'}]);
 });
+test('query refinement selects a short source-grounded subject instead of repeating atmosphere',async()=>{
+ const {discoverCarouselImages}=await import('./persona-carousel-research.mjs');let calls=0;
+ await discoverCarouselImages({draft:{slides:[{headline:'Music'}]}},{sources:[{content:'The choir and orchestra recorded the score.'}],visualAssets:[]},[0],{model:'local',profile:{},env:{PERSONA_EDITORIAL_HANDOFF_DIR:'/test/run'},generate:async(p,m,o)=>{calls++;if(calls===1)return {draft:{queries:[{index:0,query:'cinematic room interior'}]}};const words=o.responseSchema.properties.draft.properties.queries.items.properties.query.enum;assert.ok(words.includes('choir'));assert.ok(!words.includes('interior'));return {draft:{queries:[{index:0,query:'choir'}]}}},search:async q=>q==='choir'?[{id:'actual',title:'Choir',description:'Source'}]:[]});assert.equal(calls,2);
+});
 
 test('configured browser transport preserves actual source bytes and provenance without a paid request',async()=>{
  const {fetchLocalEditorialPage}=await import('./persona-carousel-research.mjs');let browserCalls=0,nativeCalls=0;

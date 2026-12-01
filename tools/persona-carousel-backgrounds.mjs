@@ -41,11 +41,12 @@ function photoBytes(bytes,mime){return bytes.length>=1024&&(mime==='image/jpeg'?
 const plain=value=>String(value??'').replace(/<[^>]*>/g,' ').replace(/&(?:quot|amp|lt|gt|#39);/g,x=>({'&quot;':'"','&amp;':'&','&lt;':'<','&gt;':'>','&#39;':"'"}[x])).replace(/\s+/g,' ').trim();
 function publicCommonsUrl(value,host){try{const u=new URL(value);return u.protocol==='https:'&&u.hostname===host&&!u.username&&!u.password&&!u.port?u.href:null}catch{return null}}
 const publicCommonsImageUrl=value=>publicCommonsUrl(value,'upload.wikimedia.org')??publicCommonsUrl(value,'thumb.wikimedia.org');
+const creditedLicense=(license,author,url)=>license==='CC BY 4.0'&&typeof author==='string'&&author.trim().length>0&&url==='https://creativecommons.org/licenses/by/4.0/';
 export function validCommonsAsset(a){
- return a?.provider==='wikimedia-commons'&&a.generated===false&&/^[a-f0-9]{64}$/.test(a.sha256??'')&&a.id==='commons-'+a.sha256&&['CC0','Public domain'].includes(a.license)&&['image/jpeg','image/png'].includes(a.mime)&&a.width>=900&&a.height>=600&&a.width<=20000&&a.height<=20000&&Number.isFinite(Date.parse(a.fetchedAt))&&typeof a.author==='string'&&a.author.length<=1000&&typeof a.title==='string'&&a.title.length<=500&&Boolean(publicCommonsUrl(a.sourceUrl,'commons.wikimedia.org'))&&Boolean(publicCommonsImageUrl(a.downloadUrl));
+ return a?.provider==='wikimedia-commons'&&a.generated===false&&/^[a-f0-9]{64}$/.test(a.sha256??'')&&a.id==='commons-'+a.sha256&&(['CC0','Public domain'].includes(a.license)||creditedLicense(a.license,a.author,a.licenseUrl)&&a.attributionRequired===true&&typeof a.attribution==='string'&&a.attribution.includes(a.author)&&a.attribution.includes(a.licenseUrl))&&['image/jpeg','image/png'].includes(a.mime)&&a.width>=900&&a.height>=600&&a.width<=20000&&a.height<=20000&&Number.isFinite(Date.parse(a.fetchedAt))&&typeof a.author==='string'&&a.author.length<=1000&&typeof a.title==='string'&&a.title.length<=500&&Boolean(publicCommonsUrl(a.sourceUrl,'commons.wikimedia.org'))&&Boolean(publicCommonsImageUrl(a.downloadUrl));
 }
-/** Free source photography, never image generation. Only CC0 / public-domain files;
- * author review of source, suitability and other rights remains mandatory. */
+/** Free source imagery, never image generation. CC0 / public domain by default;
+ * optional CC BY 4.0 retains required credits. Author review remains mandatory. */
 export async function searchCommonsImages(query,{cache,fetchImpl=fetch,onSearchEvidence=async()=>{},env=process.env,browserFetch=fetchPublicBytesInBrowser}={}){
  if(typeof query!=='string'||!query.trim()||query.length>160||/[\x00-\x1f]/.test(query))throw Error('Invalid Commons query');
  if(!cache)throw Error('Editorial image cache not configured');
@@ -62,27 +63,31 @@ export async function searchCommonsImages(query,{cache,fetchImpl=fetch,onSearchE
  // Full-text metadata can mention music on an unrelated object's page. Require
  // an actual model-selected subject in the file title as a minimum retrieval
  // gate, not a claim that the photograph is artistically suitable.
- const subjects=terms.slice(0,2).flatMap(t=>['intitle:'+t+' filetype:bitmap hastemplate:PD-USGov','intitle:'+t+' filetype:bitmap hastemplate:cc-zero']);
+ const attributionEnabled=env.PERSONA_CAROUSEL_ATTRIBUTION_IMAGES==='1';
+ const subjects=terms.slice(0,2).flatMap(t=>[...(attributionEnabled?['intitle:'+t+' filetype:bitmap hastemplate:cc-by-4.0']:[]),'intitle:'+t+' filetype:bitmap hastemplate:PD-USGov','intitle:'+t+' filetype:bitmap hastemplate:cc-zero']);
  // Bounded elementary title searches: grouped repeated intitle predicates gave
  // empty results in the live API. Prefer public-domain / CC0 sources, then still
  // verify every returned license. MediaWiki Help:CirrusSearch#Hastemplate.
  for(const actualQuery of subjects){
  const api=new URL('https://commons.wikimedia.org/w/api.php');
- api.search=new URLSearchParams({action:'query',generator:'search',gsrsearch:actualQuery,gsrnamespace:'6',gsrlimit:'4',prop:'imageinfo',iiprop:'url|extmetadata|size|mime',iiurlwidth:'1600',format:'json'}).toString();
+ api.search=new URLSearchParams({action:'query',generator:'search',gsrsearch:actualQuery,gsrnamespace:'6',gsrlimit:'12',prop:'imageinfo',iiprop:'url|extmetadata|size|mime',iiurlwidth:'1600',format:'json'}).toString();
  const data=JSON.parse((await limitedBytes(await request(api.href),1024*1024)).toString('utf8'));
  if(data.error){await onSearchEvidence({query:actualQuery,error:String(data.error.code??'unknown').slice(0,100),results:[]});throw Error('Commons query rejected: '+String(data.error.code??'unknown').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,100))}
- await onSearchEvidence({query:actualQuery,fetchedAt:new Date().toISOString(),results:Object.values(data.query?.pages??{}).slice(0,4).map(p=>({title:p.title,license:plain(p.imageinfo?.[0]?.extmetadata?.LicenseShortName?.value),width:p.imageinfo?.[0]?.width,height:p.imageinfo?.[0]?.height,mime:p.imageinfo?.[0]?.mime}))});
- for(const p of Object.values(data.query?.pages??{}).slice(0,4)){
+ await onSearchEvidence({query:actualQuery,fetchedAt:new Date().toISOString(),results:Object.values(data.query?.pages??{}).slice(0,12).map(p=>({title:p.title,license:plain(p.imageinfo?.[0]?.extmetadata?.LicenseShortName?.value),width:p.imageinfo?.[0]?.width,height:p.imageinfo?.[0]?.height,mime:p.imageinfo?.[0]?.mime}))});
+ for(const p of Object.values(data.query?.pages??{}).slice(0,12)){
   if(!terms.some(t=>plain(p.title).toLowerCase().includes(t.replace(/s$/,''))))continue;
   const info=p.imageinfo?.[0],m=info?.extmetadata??{},license=plain(m.LicenseShortName?.value),url=info?.thumburl??info?.url;
-  if(!info||!publicCommonsImageUrl(url)||!publicCommonsUrl(info.descriptionurl,'commons.wikimedia.org')||!['CC0','Public domain'].includes(license)||!['image/jpeg','image/png'].includes(info.thumbmime??info.mime)||info.width<900||info.height<600||info.width>20000||info.height>20000)continue;
+  const subjectEvidence=plain(p.title+' '+(m.ImageDescription?.value??'')).toLowerCase();
+  if(!terms.every(t=>subjectEvidence.includes(t.replace(/s$/,'')))||(/\bportrait\b/.test(subjectEvidence)&&!terms.includes('portrait')))continue;
+  if(!info||!publicCommonsImageUrl(url)||!publicCommonsUrl(info.descriptionurl,'commons.wikimedia.org')||!(['CC0','Public domain'].includes(license)||attributionEnabled&&creditedLicense(license,plain(m.Artist?.value),plain(m.LicenseUrl?.value)))||!['image/jpeg','image/png'].includes(info.thumbmime??info.mime)||info.width<900||info.height<600||info.width>20000||info.height>20000)continue;
   const mime=info.thumbmime??info.mime,bytes=await limitedBytes(await request(url),8*1024*1024);
   if(!photoBytes(bytes,mime))throw Error('Invalid Commons image bytes');
   const sha256=imageHash(bytes),asset={id:'commons-'+sha256,sha256,provider:'wikimedia-commons',generated:false,title:plain(p.title).slice(0,500),description:plain(m.ImageDescription?.value).slice(0,900),author:plain(m.Artist?.value).slice(0,1000),license,licenseUrl:plain(m.LicenseUrl?.value).slice(0,500),sourceUrl:info.descriptionurl,downloadUrl:url,mime,width:info.thumbwidth??info.width,height:info.thumbheight??info.height,fetchedAt:new Date().toISOString(),query,rightsStatus:'AUTHOR_REVIEW_REQUIRED'};
+  if(license==='CC BY 4.0'){asset.attributionRequired=true;asset.attribution=asset.title+' — '+asset.author+'. '+asset.license+' ('+asset.licenseUrl+'); '+asset.sourceUrl+'. Кадрирование и цветовая адаптация при экспорте: Persona.';asset.creditNotice=plain(m.Credit?.value).slice(0,1000);asset.copyrightNotice=plain(m.Copyright?.value).slice(0,1000)}
   if(!validCommonsAsset(asset))continue;
   const file=join(cache,sha256+(mime==='image/jpeg'?'.jpg':'.png'));
   try{await writeFile(file,bytes,{flag:'wx'})}catch(error){if(error.code!=='EEXIST')throw error;const old=await readCommonsImage(cache,asset);if(imageHash(old.bytes)!==sha256)throw Error('Cached image hash changed')}
-  assets.push(asset);
+  assets.push(asset);if(assets.length>=4)break;
  }
  if(assets.length)break;
  }
