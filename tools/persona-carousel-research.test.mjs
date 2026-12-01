@@ -281,7 +281,19 @@ test('completed image query checkpoint resumes without another model call and re
  const report={draft:{slides:[{headline:'Original',body:'Body'}]}},feedback='actual critic',hash=v=>createHash('sha256').update(v).digest('hex');
  try{const checkpoint={version:1,model:'local',draftSha256:hash(JSON.stringify(report.draft)),feedbackSha256:hash(feedback),indices:[0],choice:{draft:{queries:[{index:0,query:'Local result'}]}}};await writeFile(join(dir,'image-query-selection.json'),JSON.stringify(checkpoint));
  const opts={model:'local',profile:{},env:{PERSONA_EDITORIAL_HANDOFF_DIR:dir,PERSONA_IMAGE_QUERY_RECOVERY_DIR:dir},editorialFeedback:feedback,generate:async()=>{throw Error('Repeated model inference')},search:async()=>[{id:'commons-fixture',title:'Actual',description:'Metadata'}]};await discoverCarouselImages(report,{visualAssets:[]},[0],opts);await assert.rejects(discoverCarouselImages(report,{visualAssets:[]},[0],{...opts,editorialFeedback:'different'}),/checkpoint/i);
+ await writeFile(join(dir,'image-query-refinement.json'),JSON.stringify({...checkpoint,choice:{draft:{queries:[{index:0,query:'Refined query'}]}}}));await discoverCarouselImages(report,{visualAssets:[]},[0],{...opts,search:async q=>{assert.equal(q,'Refined query');return [{id:'actual',title:'Actual',description:'Metadata'}]}});await assert.rejects(discoverCarouselImages(report,{visualAssets:[]},[0],{...opts,search:async()=>[]}),/VISUAL_ASSET_MISSING/);
  }finally{await rm(dir,{recursive:true,force:true})}
+});
+
+test('empty image search gets one local query refinement, retains evidence and never writes public copy',async()=>{
+ const {discoverCarouselImages}=await import('./persona-carousel-research.mjs');let calls=0;const evidence=[];const report={draft:{slides:[{headline:'Actual story',body:'Original copy'}]}},context={visualAssets:[],sources:[]};
+ const assets=await discoverCarouselImages(report,context,[0],{model:'local',profile:{},env:{PERSONA_EDITORIAL_HANDOFF_DIR:'/test/run'},generate:async p=>{calls++;if(calls===2)assert.ok(JSON.parse(p).input.failedQueries);return {draft:{queries:[{index:0,query:calls===1?'too many query terms':'choir'}]}}},search:async q=>q==='choir'?[{id:'actual',title:'Choir',description:'Source photo'}]:[],onEvidence:async(n,v)=>evidence.push([n,v])});assert.equal(calls,2);assert.equal(assets.length,1);assert.equal(report.draft.slides[0].body,'Original copy');assert.ok(evidence.some(([n])=>n==='image-query-refinement'));
+ await assert.rejects(discoverCarouselImages(report,{visualAssets:[]},[0],{model:'local',profile:{},env:{PERSONA_EDITORIAL_HANDOFF_DIR:'/test/run'},generate:async()=>({draft:{queries:[{index:0,query:'nothing'}]}}),search:async()=>[]}),/VISUAL_ASSET_MISSING/);
+});
+test('partial retrieval refines only missing indices and saves a complete recoverable selection',async()=>{
+ const {discoverCarouselImages}=await import('./persona-carousel-research.mjs');let calls=0,saved;
+ const result=await discoverCarouselImages({draft:{slides:[{headline:'First'},{headline:'Second'}]}},{visualAssets:[]},[0,1],{model:'local',profile:{},env:{PERSONA_EDITORIAL_HANDOFF_DIR:'/test/run'},generate:async(p,m,o)=>{calls++;if(calls===1)return {draft:{queries:[{index:0,query:'available'},{index:1,query:'missing'}]}};assert.equal(o.responseSchema.properties.draft.properties.queries.minItems,1);assert.deepEqual(o.responseSchema.properties.draft.properties.queries.items.properties.index.enum,[1]);return {draft:{queries:[{index:1,query:'revised'}]}}},search:async q=>q==='missing'?[]:[{id:q,title:q,description:q}],onEvidence:async(n,v)=>{if(n==='image-query-refinement')saved=v}});
+ assert.equal(result.length,2);assert.equal(calls,2);assert.deepEqual(saved.choice.draft.queries,[{index:0,query:'available'},{index:1,query:'revised'}]);
 });
 
 test('configured browser transport preserves actual source bytes and provenance without a paid request',async()=>{

@@ -6,6 +6,14 @@ import {join} from 'node:path';
 import {searchCommonsImages,readCommonsImage} from './persona-carousel-backgrounds.mjs';
 const bytes=Buffer.concat([Buffer.from([255,216,255]),Buffer.alloc(2048),Buffer.from([255,217])]);
 const page=(license='CC0')=>({title:'File:Fixture.jpg',imageinfo:[{url:'https://upload.wikimedia.org/fixture.jpg',descriptionurl:'https://commons.wikimedia.org/wiki/File:Fixture.jpg',width:1600,height:1100,mime:'image/jpeg',extmetadata:{LicenseShortName:{value:license},LicenseUrl:{value:'https://creativecommons.org/publicdomain/zero/1.0/'},Artist:{value:'<a>Test author</a>'},ImageDescription:{value:'Instrument photograph'}}}]});
+test('browser transport accepts multiline Set-Cookie without forwarding cookies into Response',async()=>{
+ const cache=await mkdtemp(join(tmpdir(),'commons-headers-'));
+ try{const assets=await searchCommonsImages('fixture',{cache,env:{PERSONA_PUBLIC_SOURCE_TRANSPORT:'chromium'},browserFetch:async url=>({status:200,headers:{'set-cookie':'first=1\nsecond=2','content-type':url.includes('/w/api.php?')?'application/json':'image/jpeg'},bytes:url.includes('/w/api.php?')?Buffer.from(JSON.stringify({query:{pages:{1:page()}}})):bytes})});assert.equal(assets.length,1);assert.deepEqual((await readCommonsImage(cache,assets[0])).bytes,bytes)}finally{await rm(cache,{recursive:true,force:true})}
+});
+test('Commons supplied thumbnail host is allowlisted explicitly, arbitrary lookalikes are rejected',async()=>{
+ const cache=await mkdtemp(join(tmpdir(),'commons-thumb-'));const p=page();p.imageinfo[0].thumburl='https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/fixture.jpg/1600px-fixture.jpg';p.imageinfo[0].thumbwidth=1600;p.imageinfo[0].thumbheight=1100;
+ try{const assets=await searchCommonsImages('fixture',{cache,env:{PERSONA_PUBLIC_SOURCE_TRANSPORT:'chromium'},browserFetch:async(url,{hosts})=>{assert.ok(hosts.includes('thumb.wikimedia.org'));return {status:200,headers:{},bytes:url.includes('/w/api.php?')?Buffer.from(JSON.stringify({query:{pages:{1:p}}})):bytes}}});assert.equal(assets.length,1);assert.equal(assets[0].downloadUrl,p.imageinfo[0].thumburl);await readCommonsImage(cache,assets[0]);p.imageinfo[0].thumburl='https://thumb.wikimedia.org.attacker.invalid/a.jpg';assert.deepEqual(await searchCommonsImages('fixture',{cache,fetchImpl:async()=>Response.json({query:{pages:{1:p}}})}),[])}finally{await rm(cache,{recursive:true,force:true})}
+});
 test('free Commons image source records exact bytes/provenance; cache rejects tampering',async()=>{
  const cache=await mkdtemp(join(tmpdir(),'persona-commons-'));let calls=0;
  try{const assets=await searchCommonsImages('model chosen subject',{cache,fetchImpl:async(url,init)=>{calls++;assert.equal(init.redirect,'error');assert.ok(init.signal);return String(url).startsWith('https://commons.wikimedia.org/w/api.php?')?Response.json({query:{pages:{1:page(),2:page('CC BY-NC'),3:page('Unknown')}}}):new Response(bytes,{headers:{'Content-Type':'image/jpeg'}})}});
@@ -24,7 +32,7 @@ test('Commons source refuses unsafe URLs, missing licenses, redirect and oversiz
 
 test('Commons search relaxes only generic photographic modifiers after an empty result',async()=>{
  const cache=await mkdtemp(join(tmpdir(),'commons-query-')),queries=[];
- try{await searchCommonsImages('Fixture instrument close up',{cache,fetchImpl:async(url)=>{queries.push(new URL(url).searchParams.get('gsrsearch'));return Response.json({batchcomplete:''})}});assert.deepEqual(queries,['Fixture instrument close up hastemplate:cc-zero','Fixture hastemplate:cc-zero','Fixture instrument close up','Fixture']);}finally{await rm(cache,{recursive:true,force:true})}
+ try{await searchCommonsImages('Fixture instrument close up',{cache,fetchImpl:async(url)=>{queries.push(new URL(url).searchParams.get('gsrsearch'));return Response.json({batchcomplete:''})}});assert.deepEqual(queries,['Fixture instrument close up filetype:bitmap hastemplate:cc-zero','Fixture filetype:bitmap hastemplate:cc-zero','Fixture instrument close up filetype:bitmap','Fixture filetype:bitmap']);}finally{await rm(cache,{recursive:true,force:true})}
 });
 
 test('image source network failure is explicit and never reaches a paid fallback',async()=>{
