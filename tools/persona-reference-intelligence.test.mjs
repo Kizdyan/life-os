@@ -68,7 +68,7 @@ test('a verified checkpoint resumes with one bounded correction rather than repe
  try{
   const options={endpoint:'http://127.0.0.1:'+server.address().port,timeoutMs:1000,target:'carousel',resumeCheckpoint:checkpoint},saved=[];
   const result=await generateLocalDraft(context,'test-local',{...options,requireHeadlineRevision:true,revisionNotes:'Уточнить профессиональный механизм',onCheckpoint:async c=>saved.push(c)});
-  assert.equal(calls,1);assert.equal(lastMessages[1].role,'system');assert.match(lastMessages[1].content,/Уточнить профессиональный механизм/);assert.equal(saved[0].round,3);assert.equal(result.readiness.content,'BLOCKED');assert.ok(result.readiness.problems.includes('EDITORIAL_HEADLINES_UNCHANGED'));assert.equal(result.readiness.approved,false);
+  assert.equal(calls,1);assert.equal(lastMessages[1].role,'system');assert.match(lastMessages[1].content,/Уточнить профессиональный механизм/);assert.match(lastMessages.at(-1).content,/EDITORIAL_REVIEW_REQUIRED/);assert.equal(saved[0].round,3);assert.equal(result.readiness.content,'BLOCKED');assert.ok(result.readiness.problems.includes('EDITORIAL_HEADLINES_UNCHANGED'));assert.equal(result.readiness.approved,false);
   await assert.rejects(generateLocalDraft(context,'test-local',{...options,resumeCheckpoint:{...checkpoint,contextSha256:'0'.repeat(64)}}),/checkpoint/i);
   await assert.rejects(generateLocalDraft(context,'test-local',{...options,resumeCheckpoint:{...checkpoint,round:3}}),/checkpoint/i);assert.equal(calls,1);
   const bodyOnly=await generateLocalDraft(context,'test-local',{...options,revisionNotes:'Уточнить только основной текст'});assert.equal(bodyOnly.readiness.content,'AUTHOR_REVIEW_REQUIRED');
