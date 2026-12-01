@@ -55,7 +55,10 @@ export async function searchCommonsImages(query,{cache,fetchImpl=fetch,onSearchE
  // model-chosen subject terms; remove only generic shot/style modifiers once.
  const modifiers=new Set(['close','up','closeup','close-up','instrument','photograph','photography','photo','cinematic','detail','detailed','moody','lighting']);
  const broader=query.split(/\s+/).filter(w=>!modifiers.has(w.toLowerCase())).join(' ');
- for(const actualQuery of [...new Set([query,...(broader?[broader]:[])])]){
+ const subjects=[...new Set([query,...(broader?[broader]:[])])];
+ // Prefer CC0 results before the top-four cut; still verify every actual license.
+ // MediaWiki Help:CirrusSearch#Hastemplate; Commons Template:Cc-zero.
+ for(const actualQuery of [...subjects.map(q=>q+' hastemplate:cc-zero'),...subjects]){
  const api=new URL('https://commons.wikimedia.org/w/api.php');
  api.search=new URLSearchParams({action:'query',generator:'search',gsrsearch:actualQuery,gsrnamespace:'6',gsrlimit:'4',prop:'imageinfo',iiprop:'url|extmetadata|size|mime',iiurlwidth:'1600',format:'json'}).toString();
  const data=JSON.parse((await limitedBytes(await request(api.href),1024*1024)).toString('utf8'));

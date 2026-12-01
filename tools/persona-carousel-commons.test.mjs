@@ -15,7 +15,7 @@ test('free Commons image source records exact bytes/provenance; cache rejects ta
 });
 test('Commons source refuses unsafe URLs, missing licenses, redirect and oversized responses',async()=>{
  const cache=await mkdtemp(join(tmpdir(),'persona-commons-'));
- try{let downloads=0;const bad=page();bad.imageinfo[0].url='http://127.0.0.1/private';assert.deepEqual(await searchCommonsImages('model query',{cache,fetchImpl:async()=>{downloads++;return Response.json({query:{pages:{1:bad,2:page('CC BY-SA')}}})}}),[]);assert.equal(downloads,1);
+ try{let downloads=0;const bad=page();bad.imageinfo[0].url='http://127.0.0.1/private';assert.deepEqual(await searchCommonsImages('model query',{cache,fetchImpl:async()=>{downloads++;return Response.json({query:{pages:{1:bad,2:page('CC BY-SA')}}})}}),[]);assert.equal(downloads,2);
  await assert.rejects(searchCommonsImages('',{cache}),/query/i);
  await assert.rejects(searchCommonsImages('model query',{cache,fetchImpl:async()=>new Response('x',{status:503})}),/HTTP/);
  await assert.rejects(searchCommonsImages('model query',{cache,fetchImpl:async()=>new Response('x',{headers:{'Content-Length':'9000000'}})}),/large/);
@@ -24,7 +24,7 @@ test('Commons source refuses unsafe URLs, missing licenses, redirect and oversiz
 
 test('Commons search relaxes only generic photographic modifiers after an empty result',async()=>{
  const cache=await mkdtemp(join(tmpdir(),'commons-query-')),queries=[];
- try{await searchCommonsImages('Fixture instrument close up',{cache,fetchImpl:async(url)=>{queries.push(new URL(url).searchParams.get('gsrsearch'));return Response.json({batchcomplete:''})}});assert.deepEqual(queries,['Fixture instrument close up','Fixture']);}finally{await rm(cache,{recursive:true,force:true})}
+ try{await searchCommonsImages('Fixture instrument close up',{cache,fetchImpl:async(url)=>{queries.push(new URL(url).searchParams.get('gsrsearch'));return Response.json({batchcomplete:''})}});assert.deepEqual(queries,['Fixture instrument close up hastemplate:cc-zero','Fixture hastemplate:cc-zero','Fixture instrument close up','Fixture']);}finally{await rm(cache,{recursive:true,force:true})}
 });
 
 test('image source network failure is explicit and never reaches a paid fallback',async()=>{
