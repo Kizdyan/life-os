@@ -72,6 +72,7 @@ test('a verified checkpoint resumes with one bounded correction rather than repe
   await assert.rejects(generateLocalDraft(context,'test-local',{...options,resumeCheckpoint:{...checkpoint,contextSha256:'0'.repeat(64)}}),/checkpoint/i);
   await assert.rejects(generateLocalDraft(context,'test-local',{...options,resumeCheckpoint:{...checkpoint,round:3}}),/checkpoint/i);assert.equal(calls,1);
   const bodyOnly=await generateLocalDraft(context,'test-local',{...options,revisionNotes:'Уточнить только основной текст'});assert.equal(bodyOnly.readiness.content,'AUTHOR_REVIEW_REQUIRED');
+  await generateLocalDraft(context,'test-local',{...options,revisionNotes:'Переработать историю по отзыву',editorialRewrite:true});assert.ok(!lastMessages.at(-1).content.includes('\"ownDraft\":'));assert.match(lastMessages.at(-1).content,/EDITORIAL_REVIEW_REQUIRED/);
  }finally{server.closeAllConnections();await new Promise(done=>server.close(done))}
 });
 async function fixture(){
