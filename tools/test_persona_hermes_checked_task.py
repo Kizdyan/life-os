@@ -19,6 +19,12 @@ class CheckedFilesTests(unittest.TestCase):
   f=self.files();(self.root/'input.json').write_text('tampered')
   with self.assertRaises(ValueError):f.read_input()
   with self.assertRaises(ValueError):f.save_result('short')
+ def test_output_budget_is_bounded_and_old_jobs_keep_their_limit(self):
+  module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+  self.assertEqual(module.output_tokens({}),512)
+  self.assertEqual(module.output_tokens({'maxOutputTokens':2048}),2048)
+  for n in [True,0,2049,'2048']:
+   with self.assertRaises(ValueError):module.output_tokens({'maxOutputTokens':n})
  def test_retried_attempts_preserve_the_first_receipt_without_masking_original_error(self):
   module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
   first=module.record_attempt(self.root,{'elapsedSeconds':1,'savedResultExists':False})

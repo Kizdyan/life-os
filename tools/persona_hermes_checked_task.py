@@ -89,6 +89,11 @@ def deny_remote_network():
         return connect(sock,address)
     socket.getaddrinfo=local_dns;socket.socket.connect=local_connect
 
+def output_tokens(job):
+    value=job.get('maxOutputTokens',512)
+    if type(value) is not int or not 512<=value<=2048: raise ValueError('Invalid bounded Hermes output budget')
+    return value
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--job-dir',required=True);parser.add_argument('--source',required=True);parser.add_argument('--inspect-tools',action='store_true');args=parser.parse_args()
     sys.stdout.reconfigure(encoding='utf-8',errors='replace');sys.stderr.reconfigure(encoding='utf-8',errors='replace')
@@ -107,7 +112,7 @@ def main():
     tool('read_job_input','Read the actual immutable input for this job; no other files.',{'type':'object','properties':{},'additionalProperties':False},lambda args,**kw:files.read_input())
     tool('save_job_result','Save a complete short report. Immutable, no publication or code execution.',{'type':'object','properties':{'text':{'type':'string','minLength':100,'maxLength':6000}},'required':['text'],'additionalProperties':False},lambda args,**kw:json.dumps(files.save_result(args.get('text')),ensure_ascii=False))
     from run_agent import AIAgent
-    agent=AIAgent(model=job['model'],provider='custom',requested_provider='custom',base_url=job['endpoint'],api_key='local-not-secret',enabled_toolsets=['persona_checked_files'],max_iterations=4,max_tokens=512,reasoning_config={'effort':job['reasoning']},request_overrides={'reasoning_effort':job['reasoning']},quiet_mode=True,skip_context_files=True,load_soul_identity=False,skip_memory=True,skip_background_review=True,run_budget_seconds=job['budgetSeconds'],fallback_model=None,cwd=str(root))
+    agent=AIAgent(model=job['model'],provider='custom',requested_provider='custom',base_url=job['endpoint'],api_key='local-not-secret',enabled_toolsets=['persona_checked_files'],max_iterations=4,max_tokens=output_tokens(job),reasoning_config={'effort':job['reasoning']},request_overrides={'reasoning_effort':job['reasoning']},quiet_mode=True,skip_context_files=True,load_soul_identity=False,skip_memory=True,skip_background_review=True,run_budget_seconds=job['budgetSeconds'],fallback_model=None,cwd=str(root))
     names=sorted(agent.valid_tool_names)
     if set(names)!={'read_job_input','save_job_result'}: raise RuntimeError('Unexpected Hermes tools: '+str(names))
     faulthandler.cancel_dump_traceback_later()
