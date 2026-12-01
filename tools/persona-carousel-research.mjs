@@ -6,7 +6,7 @@
 import {createHash} from 'node:crypto';
 import {readFile,readdir,stat,lstat} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
-import {generateLocalDraft,repairSourceNameGlyphs,referenceProviderOptions,localDraftProblems} from './persona-reference-intelligence.mjs';
+import {generateLocalDraft,isolateLocalDraftContext,repairSourceNameGlyphs,referenceProviderOptions,localDraftProblems} from './persona-reference-intelligence.mjs';
 import {searchCommonsImages,editorialImageCache,fetchPublicBytesInBrowser} from './persona-carousel-backgrounds.mjs';
 const API_URL='https://api.perplexity.ai/v1/agent';
 export const FREE_EDITORIAL_FEEDS=['https://www.carterburwell.com/projects/','https://theasc.com/articles'];
@@ -119,7 +119,7 @@ export async function generateAutonomousLocalCarousel({publicationDate,env=proce
    }
    context.task+=' Редакционная доработка существующей истории по сохранённому отзыву. Используй подтверждённое название произведения из selectedTopic, новые сведения только из sources. Сохрани тему и все достоверные факты. Исправь хук, объяснение участников, развитие и профессиональный вывод; изображения выбирай по смыслу. Не выдумывай трек: если его точное название не подтверждено, укажи это в предложении, права не утверждай.';
    await onEvidence('autonomous-context',context);await onEvidence('writer-checkpoint',{directory:dir,sha256:digest,approved:false,published:false});
-   const prompt=JSON.stringify(context),checkpoint={version:1,round:2,model,contextSha256:createHash('sha256').update(prompt).digest('hex'),value:normalized.value,approved:false,published:false};
+   const prompt=isolateLocalDraftContext(JSON.stringify(context),'carousel'),checkpoint={version:1,round:2,model,contextSha256:createHash('sha256').update(prompt).digest('hex'),value:normalized.value,approved:false,published:false};
    const revised=await generate(prompt,model,{...profile,target:'carousel',maxOutputTokens:2200,totalBudgetMs:Math.min(timeoutMs,1800000),resumeCheckpoint:checkpoint,revisionNotes:editorialFeedback,onRawResponse,onCheckpoint});
    const publicDraft=v=>JSON.stringify([v.draft?.title,v.draft?.caption,v.draft?.musicProposal,v.draft?.slides?.map(s=>[s.headline,s.body,s.assetId])]);if(publicDraft(revised)===publicDraft(packet.value))throw Error('Source correction did not resolve editorial feedback');
    if(context.input.localizedTitleSource?.status==='UNAVAILABLE')revised.draft.productionWarnings=['LOCALIZED_TITLE_SOURCE_UNAVAILABLE'];
