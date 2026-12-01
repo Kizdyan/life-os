@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,writeFile,mkdir,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {generatePersonaCarouselResearch,discoverLocalEditorialSources,generateAutonomousLocalCarousel,reviewLocalCarouselSources,loadLocalPublicationHistory} from './persona-carousel-research.mjs';
+import {generatePersonaCarouselResearch,discoverLocalEditorialSources,generateAutonomousLocalCarousel,reviewLocalCarouselSources,loadLocalPublicationHistory,selectTopicVisualAssets} from './persona-carousel-research.mjs';
 import {createPersonaMediaWorker} from './persona-media-worker.mjs';
 const u1='https://www.filmexample.org/interview';
 test('autonomous local route lets the model choose after actual discovery/history and never calls a paid provider',async()=>{
@@ -286,4 +286,10 @@ test('configured browser transport preserves actual source bytes and provenance 
  const source=await fetchLocalEditorialPage('https://www.carterburwell.com/projects/example/',{env:{PERSONA_PUBLIC_SOURCE_TRANSPORT:'chromium'},fetchImpl:async()=>{nativeCalls++;throw Error('DNS unavailable')},browserFetch:async(url)=>{browserCalls++;return {bytes:Buffer.from('<title>Actual source</title><article><p>'+('Real primary evidence. '.repeat(60))+'</p></article>'),url,status:200,headers:{}}}});
  assert.equal(browserCalls,1);assert.equal(nativeCalls,0);assert.equal(source.retrievalMethod,'chromium-public-source');assert.match(source.sha256,/^[a-f0-9]{64}$/);assert.ok(source.content.includes('Real primary evidence'));
  await assert.rejects(fetchLocalEditorialPage('https://private.invalid/',{env:{PERSONA_PUBLIC_SOURCE_TRANSPORT:'chromium'},browserFetch:async()=>{throw Error('should not run')}}),/Untrusted/);
+});
+
+test('story-specific imagery cannot leak into an unrelated publication or resumed context',()=>{
+ const assets=[{id:'fridge-1'},{id:'library-piano-key'},{id:'actual-source'}];
+ assert.deepEqual(selectTopicVisualAssets(assets,{originalWorkTitle:'Good Fortune'}).map(a=>a.id),['library-piano-key','actual-source']);
+ assert.equal(selectTopicVisualAssets(assets,{originalWorkTitle:'No Country for Old Men'}).length,3);
 });

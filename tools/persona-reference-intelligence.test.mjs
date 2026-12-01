@@ -67,10 +67,11 @@ test('a verified checkpoint resumes with one bounded correction rather than repe
  await new Promise(done=>server.listen(0,'127.0.0.1',done));
  try{
   const options={endpoint:'http://127.0.0.1:'+server.address().port,timeoutMs:1000,target:'carousel',resumeCheckpoint:checkpoint},saved=[];
-  const result=await generateLocalDraft(context,'test-local',{...options,revisionNotes:'Уточнить профессиональный механизм',onCheckpoint:async c=>saved.push(c)});
-  assert.equal(calls,1);assert.equal(lastMessages[1].role,'system');assert.match(lastMessages[1].content,/Уточнить профессиональный механизм/);assert.equal(saved[0].round,3);assert.equal(result.readiness.content,'AUTHOR_REVIEW_REQUIRED');assert.equal(result.readiness.approved,false);
+  const result=await generateLocalDraft(context,'test-local',{...options,requireHeadlineRevision:true,revisionNotes:'Уточнить профессиональный механизм',onCheckpoint:async c=>saved.push(c)});
+  assert.equal(calls,1);assert.equal(lastMessages[1].role,'system');assert.match(lastMessages[1].content,/Уточнить профессиональный механизм/);assert.equal(saved[0].round,3);assert.equal(result.readiness.content,'BLOCKED');assert.ok(result.readiness.problems.includes('EDITORIAL_HEADLINES_UNCHANGED'));assert.equal(result.readiness.approved,false);
   await assert.rejects(generateLocalDraft(context,'test-local',{...options,resumeCheckpoint:{...checkpoint,contextSha256:'0'.repeat(64)}}),/checkpoint/i);
   await assert.rejects(generateLocalDraft(context,'test-local',{...options,resumeCheckpoint:{...checkpoint,round:3}}),/checkpoint/i);assert.equal(calls,1);
+  const bodyOnly=await generateLocalDraft(context,'test-local',{...options,revisionNotes:'Уточнить только основной текст'});assert.equal(bodyOnly.readiness.content,'AUTHOR_REVIEW_REQUIRED');
  }finally{server.closeAllConnections();await new Promise(done=>server.close(done))}
 });
 async function fixture(){
@@ -253,4 +254,11 @@ test('autonomous writer may retain a structurally valid first draft before its s
 test('director brief context and completeness cannot be mistaken for a generic report',()=>{
  assert.doesNotThrow(()=>isolateLocalDraftContext(JSON.stringify({task:'Original director assignment',input:{}}),'director-brief'));
  assert.ok(localDraftProblems({draft:{}},'director-brief').includes('DIRECTOR_IDEA_MISSING'));
+});
+
+test('autonomous first-slide grammar carries the actual selected work context',()=>{
+ const schema=localCarouselSchema({input:{autonomous:true,selectedTopic:{workTitle:'Good Fortune'}},sources:[],visualAssets:[]});
+ const first=schema.properties.draft.properties.slides.prefixItems[0];
+ assert.match('Good Fortune: a precise hook',new RegExp(first.properties.headline.pattern));
+ assert.ok(!new RegExp(first.properties.headline.pattern).test('An abstract hook'));
 });

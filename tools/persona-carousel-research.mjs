@@ -76,6 +76,10 @@ export async function loadLocalPublicationHistory(file,{productionRoot=process.e
 }
 /** Local adaptation of the existing producer: actual source reads → model choice
  * → sourced writing/self-revision. No manually supplied topic or paid fallback. */
+export function selectTopicVisualAssets(assets,topic={}){
+ const work=String(topic.originalWorkTitle??topic.workTitle??'').normalize('NFKC').toLowerCase().trim();
+ return assets.filter(a=>!/^fridge-/.test(a.id)||work==='no country for old men');
+}
 export async function generateAutonomousLocalCarousel({publicationDate,env=process.env,onEvidence=async()=>{},onRawResponse,onCheckpoint,resumeCheckpoint,revisionNotes,timeoutMs=3600000,fetchImpl=fetch,generate=generateLocalDraft,historyLoader=loadLocalPublicationHistory,discover=discoverLocalEditorialSources,sourceReviewer=reviewLocalCarouselSources}={}){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(publicationDate??''))throw Error('Explicit production date required');
  const profile=referenceProviderOptions(env),model=env.PERSONA_CAROUSEL_VISION_MODEL;if(!profile||!model)throw Error('Explicit installed local executor profile required');
@@ -99,6 +103,7 @@ export async function generateAutonomousLocalCarousel({publicationDate,env=proce
   if(normalized.repairs.length){packet.value={...normalized.value,orthographicRepairs:normalized.repairs,...(glyphOnlyBlocked?{readiness:{...normalized.value.readiness,content:'AUTHOR_REVIEW_REQUIRED',problems:[]}}:{})};await onEvidence('orthographic-repairs',{repairs:normalized.repairs,sourceCheckpointSha256:digest,approved:false,published:false})}
 
   if(revisionFeedback){
+   context.visualAssets=selectTopicVisualAssets(context.visualAssets??[],context.input.selectedTopic);
    if(revisionFeedback.titleAlias){
     const a=revisionFeedback.titleAlias,original=context.input.selectedTopic?.originalWorkTitle??context.input.selectedTopic?.workTitle;
     if(typeof a.title!=='string'||a.title.length>100||a.originalTitle!==original)throw Error('Title alias does not identify the original work');
@@ -120,7 +125,7 @@ export async function generateAutonomousLocalCarousel({publicationDate,env=proce
    context.task+=' Редакционная доработка существующей истории по сохранённому отзыву. Используй подтверждённое название произведения из selectedTopic, новые сведения только из sources. Сохрани тему и все достоверные факты. Исправь хук, объяснение участников, развитие и профессиональный вывод; изображения выбирай по смыслу. Не выдумывай трек: если его точное название не подтверждено, укажи это в предложении, права не утверждай.';
    await onEvidence('autonomous-context',context);await onEvidence('writer-checkpoint',{directory:dir,sha256:digest,approved:false,published:false});
    const prompt=isolateLocalDraftContext(JSON.stringify(context),'carousel'),checkpoint={version:1,round:2,model,contextSha256:createHash('sha256').update(prompt).digest('hex'),value:normalized.value,approved:false,published:false};
-   const revised=await generate(prompt,model,{...profile,target:'carousel',maxOutputTokens:2200,totalBudgetMs:Math.min(timeoutMs,1800000),resumeCheckpoint:checkpoint,revisionNotes:editorialFeedback,onRawResponse,onCheckpoint});
+   const revised=await generate(prompt,model,{...profile,target:'carousel',maxOutputTokens:2200,totalBudgetMs:Math.min(timeoutMs,1800000),resumeCheckpoint:checkpoint,revisionNotes:editorialFeedback,requireHeadlineRevision:revisionFeedback.requireHeadlineRevision===true,onRawResponse,onCheckpoint});
    const publicDraft=v=>JSON.stringify([v.draft?.title,v.draft?.caption,v.draft?.musicProposal,v.draft?.slides?.map(s=>[s.headline,s.body,s.assetId])]);if(publicDraft(revised)===publicDraft(packet.value))throw Error('Source correction did not resolve editorial feedback');
    if(context.input.localizedTitleSource?.status==='UNAVAILABLE')revised.draft.productionWarnings=['LOCALIZED_TITLE_SOURCE_UNAVAILABLE'];
    if(revisionFeedback.presentation?.creamLowerPanel==='light')revised.draft.presentation={creamLowerPanel:'light'};
@@ -172,7 +177,7 @@ export async function generateAutonomousLocalCarousel({publicationDate,env=proce
  await onEvidence('topic-selection',selection);
  const library=JSON.parse(await readFile(new URL('../config/carousel-backgrounds.json',import.meta.url),'utf8'));
  const illustrations=JSON.parse(await readFile(new URL('../apps/web/public/carousel-backgrounds/fridge-hum-v1/provenance.json',import.meta.url),'utf8'));
- const visualAssets=[...Object.entries(library.library).filter(([id])=>!['black-contour','soft-spotlight','final-light'].includes(id)).map(([id,a])=>({id:'library-'+id,description:a.scene,kind:'existing illustration, not a film still'})),...illustrations.map((a,i)=>({id:'fridge-'+(i+1),description:a.prompt.slice(-850),kind:'existing original illustration, not newly generated'}))];
+ const visualAssets=selectTopicVisualAssets([...Object.entries(library.library).filter(([id])=>!['black-contour','soft-spotlight','final-light'].includes(id)).map(([id,a])=>({id:'library-'+id,description:a.scene,kind:'existing illustration, not a film still'})),...illustrations.map((a,i)=>({id:'fridge-'+(i+1),description:a.prompt.slice(-850),kind:'existing original illustration, not newly generated'}))],groundedTopic);
  const context={task:'Создай самостоятельную пятислайдовую карусель для незнакомого зрителя по выбранной тобой теме. Только сведения из фактически загруженного источника. На первом экране назови фильм/произведение ТОЧНО как selectedTopic.workTitle; при первой фамилии объясни профессию. Каждый слайд развивает предыдущий. Финал — конкретное профессиональное открытие, а не ещё один случайный факт. Изображения выбирай по смыслу, не выдавай иллюстрации за кадры фильма. Публичная подпись — отдельная короткая история без технических статусов. Самостоятельно перепроверь и исправь свой черновик по источнику. Для каждого слайда дай grounding: index, sourceUrl, quote — точный фрагмент до ПЯТИ слов из предоставленного английского текста. Суммарно не больше 25 цитируемых слов на один источник. Это опорные фрагменты, не доказательство художественной приёмки. Музыка: предложи конкретное название и исполнителя, драматургическую функцию и фрагмент; доступность/права остаются неизвестными, не утверждай лицензию.',style:'Cream Editorial: фактурная кремовая бумага, Literata/Golos Text, шоколадный текст, без номеров и стрелок',input:{autonomous:true,publicationDate,selectedTopic:groundedTopic,history:history.entries},sources:[{url:source.url,title:source.title,content:source.content.slice(0,8500),sha256:source.sha256}],visualAssets};
  await onEvidence('autonomous-context',context);
  const result=await generate(JSON.stringify(context),model,{...profile,target:'carousel',skipValidRewrite:true,maxOutputTokens:2200,totalBudgetMs:Math.max(1000,deadline-Date.now()),onRawResponse,onCheckpoint,resumeCheckpoint,revisionNotes});
