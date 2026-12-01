@@ -57,18 +57,23 @@ export async function searchCommonsImages(query,{cache,fetchImpl=fetch,onSearchE
  const assets=[];await mkdir(cache,{recursive:true});
  // Commons AND-search often finds nothing for a full photographic brief. Keep
  // model-chosen subject terms; remove only generic shot/style modifiers once.
- const modifiers=new Set(['close','up','closeup','close-up','instrument','photograph','photography','photo','cinematic','detail','detailed','moody','lighting']);
- const broader=query.split(/\s+/).filter(w=>!modifiers.has(w.toLowerCase())).join(' ');
- const subjects=[...new Set([query,...(broader?[broader]:[])])].map(q=>q+' filetype:bitmap');
+ const modifiers=new Set(['close','up','closeup','close-up','instrument','photograph','photography','photo','cinematic','detail','detailed','moody','lighting','warm','empty','room','interior','and','the','with','for']);
+ const terms=[...new Set((query.toLowerCase().match(/[a-z][a-z-]{2,}/g)??[]).filter(w=>!modifiers.has(w)))];
+ if(!terms.length)return [];
+ // Full-text metadata can mention music on an unrelated object's page. Require
+ // an actual model-selected subject in the file title as a minimum retrieval
+ // gate, not a claim that the photograph is artistically suitable.
+ const subject='('+terms.map(t=>'intitle:"'+t+'"').join(' OR ')+') filetype:bitmap';
  // Prefer CC0 results before the top-four cut; still verify every actual license.
  // MediaWiki Help:CirrusSearch#Hastemplate; Commons Template:Cc-zero.
- for(const actualQuery of [...subjects.map(q=>q+' hastemplate:cc-zero'),...subjects]){
+ for(const actualQuery of [subject+' (hastemplate:cc-zero OR hastemplate:PD-USGov)',subject]){
  const api=new URL('https://commons.wikimedia.org/w/api.php');
  api.search=new URLSearchParams({action:'query',generator:'search',gsrsearch:actualQuery,gsrnamespace:'6',gsrlimit:'4',prop:'imageinfo',iiprop:'url|extmetadata|size|mime',iiurlwidth:'1600',format:'json'}).toString();
  const data=JSON.parse((await limitedBytes(await request(api.href),1024*1024)).toString('utf8'));
  if(data.error){await onSearchEvidence({query:actualQuery,error:String(data.error.code??'unknown').slice(0,100),results:[]});throw Error('Commons query rejected: '+String(data.error.code??'unknown').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,100))}
  await onSearchEvidence({query:actualQuery,fetchedAt:new Date().toISOString(),results:Object.values(data.query?.pages??{}).slice(0,4).map(p=>({title:p.title,license:plain(p.imageinfo?.[0]?.extmetadata?.LicenseShortName?.value),width:p.imageinfo?.[0]?.width,height:p.imageinfo?.[0]?.height,mime:p.imageinfo?.[0]?.mime}))});
  for(const p of Object.values(data.query?.pages??{}).slice(0,4)){
+  if(!terms.some(t=>plain(p.title).toLowerCase().includes(t.replace(/s$/,''))))continue;
   const info=p.imageinfo?.[0],m=info?.extmetadata??{},license=plain(m.LicenseShortName?.value),url=info?.thumburl??info?.url;
   if(!info||!publicCommonsImageUrl(url)||!publicCommonsUrl(info.descriptionurl,'commons.wikimedia.org')||!['CC0','Public domain'].includes(license)||!['image/jpeg','image/png'].includes(info.thumbmime??info.mime)||info.width<900||info.height<600||info.width>20000||info.height>20000)continue;
   const mime=info.thumbmime??info.mime,bytes=await limitedBytes(await request(url),8*1024*1024);
