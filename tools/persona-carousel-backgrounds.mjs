@@ -55,18 +55,18 @@ export async function searchCommonsImages(query,{cache,fetchImpl=fetch,onSearchE
   // The bytes are already decoded/bounded; only their media type is relevant.
   return new Response(found.bytes,{status:found.status,headers:{'content-type':found.headers['content-type']??'application/octet-stream'}})}return await fetchImpl(url,options())}catch{throw Object.assign(Error('COMMONS_SOURCE_UNAVAILABLE: public image source request failed; no paid fallback'),{code:'COMMONS_SOURCE_UNAVAILABLE'})}};
  const assets=[];await mkdir(cache,{recursive:true});
- // Commons AND-search often finds nothing for a full photographic brief. Keep
- // model-chosen subject terms; remove only generic shot/style modifiers once.
+ // Keep model-selected subject terms; atmosphere alone cannot supply an image.
  const modifiers=new Set(['close','up','closeup','close-up','instrument','photograph','photography','photo','cinematic','detail','detailed','moody','lighting','warm','empty','room','interior','and','the','with','for']);
  const terms=[...new Set((query.toLowerCase().match(/[a-z][a-z-]{2,}/g)??[]).filter(w=>!modifiers.has(w)))];
  if(!terms.length)return [];
  // Full-text metadata can mention music on an unrelated object's page. Require
  // an actual model-selected subject in the file title as a minimum retrieval
  // gate, not a claim that the photograph is artistically suitable.
- const subject='('+terms.map(t=>'intitle:"'+t+'"').join(' OR ')+') filetype:bitmap';
- // Prefer CC0 results before the top-four cut; still verify every actual license.
- // MediaWiki Help:CirrusSearch#Hastemplate; Commons Template:Cc-zero.
- for(const actualQuery of [subject+' (hastemplate:cc-zero OR hastemplate:PD-USGov)',subject]){
+ const subjects=terms.slice(0,2).flatMap(t=>['intitle:'+t+' filetype:bitmap hastemplate:PD-USGov','intitle:'+t+' filetype:bitmap hastemplate:cc-zero']);
+ // Bounded elementary title searches: grouped repeated intitle predicates gave
+ // empty results in the live API. Prefer public-domain / CC0 sources, then still
+ // verify every returned license. MediaWiki Help:CirrusSearch#Hastemplate.
+ for(const actualQuery of subjects){
  const api=new URL('https://commons.wikimedia.org/w/api.php');
  api.search=new URLSearchParams({action:'query',generator:'search',gsrsearch:actualQuery,gsrnamespace:'6',gsrlimit:'4',prop:'imageinfo',iiprop:'url|extmetadata|size|mime',iiurlwidth:'1600',format:'json'}).toString();
  const data=JSON.parse((await limitedBytes(await request(api.href),1024*1024)).toString('utf8'));

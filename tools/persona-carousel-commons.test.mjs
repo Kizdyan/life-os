@@ -16,7 +16,7 @@ test('Commons supplied thumbnail host is allowlisted explicitly, arbitrary looka
 });
 test('license eligibility cannot admit off-topic search results or an empty-room brief',async()=>{
  const cache=await mkdtemp(join(tmpdir(),'commons-topic-'));let downloads=0,searches=0;const p=page();p.title='File:Ruton vacuum cleaner pic1.JPG';
- try{const assets=await searchCommonsImages('choir singers performance',{cache,fetchImpl:async url=>{if(!url.includes('/w/api.php?')){downloads++;return new Response(bytes)}searches++;return Response.json({query:{pages:{1:p}}})}});assert.deepEqual(assets,[]);assert.equal(downloads,0);assert.equal(searches,2);assert.deepEqual(await searchCommonsImages('cinematic warm lighting empty room interior',{cache,fetchImpl:async()=>{throw Error('Atmosphere-only query should return to local producer')}}),[])}finally{await rm(cache,{recursive:true,force:true})}
+ try{const assets=await searchCommonsImages('choir singers performance',{cache,fetchImpl:async url=>{if(!url.includes('/w/api.php?')){downloads++;return new Response(bytes)}searches++;return Response.json({query:{pages:{1:p}}})}});assert.deepEqual(assets,[]);assert.equal(downloads,0);assert.equal(searches,4);assert.deepEqual(await searchCommonsImages('cinematic warm lighting empty room interior',{cache,fetchImpl:async()=>{throw Error('Atmosphere-only query should return to local producer')}}),[])}finally{await rm(cache,{recursive:true,force:true})}
 });
 test('free Commons image source records exact bytes/provenance; cache rejects tampering',async()=>{
  const cache=await mkdtemp(join(tmpdir(),'persona-commons-'));let calls=0;
@@ -27,7 +27,7 @@ test('free Commons image source records exact bytes/provenance; cache rejects ta
 });
 test('Commons source refuses unsafe URLs, missing licenses, redirect and oversized responses',async()=>{
  const cache=await mkdtemp(join(tmpdir(),'persona-commons-'));
- try{let downloads=0;const bad=page();bad.imageinfo[0].url='http://127.0.0.1/private';assert.deepEqual(await searchCommonsImages('model query',{cache,fetchImpl:async()=>{downloads++;return Response.json({query:{pages:{1:bad,2:page('CC BY-SA')}}})}}),[]);assert.equal(downloads,2);
+ try{let downloads=0;const bad=page();bad.imageinfo[0].url='http://127.0.0.1/private';assert.deepEqual(await searchCommonsImages('model query',{cache,fetchImpl:async()=>{downloads++;return Response.json({query:{pages:{1:bad,2:page('CC BY-SA')}}})}}),[]);assert.equal(downloads,4);
  await assert.rejects(searchCommonsImages('',{cache}),/query/i);
  await assert.rejects(searchCommonsImages('model query',{cache,fetchImpl:async()=>new Response('x',{status:503})}),/HTTP/);
  await assert.rejects(searchCommonsImages('model query',{cache,fetchImpl:async()=>new Response('x',{headers:{'Content-Length':'9000000'}})}),/large/);
@@ -36,7 +36,7 @@ test('Commons source refuses unsafe URLs, missing licenses, redirect and oversiz
 
 test('Commons search relaxes only generic photographic modifiers after an empty result',async()=>{
  const cache=await mkdtemp(join(tmpdir(),'commons-query-')),queries=[];
- try{await searchCommonsImages('Fixture instrument close up',{cache,fetchImpl:async(url)=>{queries.push(new URL(url).searchParams.get('gsrsearch'));return Response.json({batchcomplete:''})}});assert.deepEqual(queries,['(intitle:"fixture") filetype:bitmap (hastemplate:cc-zero OR hastemplate:PD-USGov)','(intitle:"fixture") filetype:bitmap']);}finally{await rm(cache,{recursive:true,force:true})}
+ try{await searchCommonsImages('Fixture instrument close up',{cache,fetchImpl:async(url)=>{queries.push(new URL(url).searchParams.get('gsrsearch'));return Response.json({batchcomplete:''})}});assert.deepEqual(queries,['intitle:fixture filetype:bitmap hastemplate:PD-USGov','intitle:fixture filetype:bitmap hastemplate:cc-zero']);}finally{await rm(cache,{recursive:true,force:true})}
 });
 
 test('image source network failure is explicit and never reaches a paid fallback',async()=>{
