@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {readIndependentEditorialFeedback} from './persona-editorial-handoff.mjs';
 /**
  * Explicit opt-in, sequential, offline batch execution of allowlisted test tasks.
  * No autonomous retries, paid AI calls, merges or publishing.
@@ -6,7 +7,7 @@
 import {readFile,mkdir,writeFile,rename,unlink,statfs,stat} from 'node:fs/promises';
 import {freemem} from 'node:os';
 import {randomUUID,createHash} from 'node:crypto';
-import {resolve,join,relative,isAbsolute} from 'node:path';
+import {resolve,join,relative,isAbsolute,dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {dispatch} from './persona-task-dispatcher.mjs';
 import {validateExecution,executeLocalTest} from './persona-local-executor.mjs';
@@ -161,7 +162,8 @@ export async function carouselReserveEvidence(job){
   const output=inside(final.productionExport),summary=JSON.parse(await readFile(join(output,'visual-review-summary.json'),'utf8')),qa=JSON.parse(await readFile(join(output,'browser-QA.json'),'utf8'));
   if(summary.status!=='AUTHOR_REVIEW_REQUIRED'||summary.slidesReviewed!==5||summary.approved!==false||summary.published!==false||qa.previewMatchesExport!==true||qa.paidRequests!==0||!Array.isArray(qa.sha256)||qa.sha256.length!==5)throw Error('Incomplete PNG QA');
   for(let i=1;i<=5;i++){const file='slide-'+String(i).padStart(2,'0')+'.png',path=join(output,file);if((await stat(path)).size>16*1024*1024)throw Error('Oversized PNG');const bytes=await readFile(path);if(bytes.length<24||bytes.readUInt32BE(16)!==1080||bytes.readUInt32BE(20)!==1350||qa.sha256.find(a=>a.file===file)?.sha256!==hash(bytes))throw Error('Exported PNG changed')}
-  return {ready:true,status:'READY_FOR_AUTHOR_REVIEW',output};
+  const feedback=await readIndependentEditorialFeedback(dirname(output),hash(await readFile(join(dirname(output),'draft.json'))),job.publicationDate);if(feedback)return {ready:false,technicalReady:true,status:'INDEPENDENT_NEEDS_REVISION',output,sourceUrl:feedback.sourceUrl,accepted:false};
+  return {ready:true,status:'READY_FOR_AUTHOR_REVIEW',output,accepted:false};
  }catch(error){return {ready:false,status:'EVIDENCE_MISSING',error:error.message}}
 }
 export async function runAutonomousCarouselReserve({directory,startDate,days=5,handoffRoot=process.env.PERSONA_EDITORIAL_HANDOFF_DIR,maxDurationMs=12*3600000,waitForSlotMs=0,runJob=runNightBatch}={}){
@@ -170,7 +172,7 @@ export async function runAutonomousCarouselReserve({directory,startDate,days=5,h
  const state={version:1,kind:'EXISTING_PERSONA_PUBLICATION_RESERVE',startDate,startedAt:new Date().toISOString(),status:'RUNNING',readyCount:0,jobs:[],publicationApproved:false};const stateFile=join(resolve(directory),'reserve-'+startDate+'.json');
  try{await saveNight(stateFile,state);for(const job of jobs){const remaining=maxDurationMs-(Date.now()-started);if(remaining<1000){state.status='TIME_LIMIT';break}process.env.PERSONA_NIGHT_CONTEXT_DIR=job.contextRoot;
  const before=await carouselReserveEvidence(job);let result;
- try{result=before.ready||before.status==='EVIDENCE_MISSING'?{status:'FINISHED',results:[],reused:before.ready}:await runJob({input:job.input,output:job.output,maxTasks:1,maxDurationMs:remaining,waitForSlotMs})}catch(error){if(error.code!=='COMMONS_SOURCE_UNAVAILABLE'&&!String(error.message).startsWith('VISUAL_ASSET_MISSING:'))throw error;result={status:'PUBLICATION_BLOCKED',results:[{status:'BLOCKED',reason:error.message}]}}
+ try{result=before.ready||before.status==='EVIDENCE_MISSING'?{status:'FINISHED',results:[],reused:before.ready}:await runJob({input:job.input,output:job.output,maxTasks:1,maxDurationMs:remaining,waitForSlotMs})}catch(error){if(!['COMMONS_SOURCE_UNAVAILABLE','EDITORIAL_REVIEW_BLOCKED'].includes(error.code)&&!String(error.message).startsWith('VISUAL_ASSET_MISSING:'))throw error;result={status:'PUBLICATION_BLOCKED',results:[{status:'BLOCKED',reason:error.message}]}}
  const evidence=await carouselReserveEvidence(job);if(evidence.ready)state.readyCount++;state.jobs.push({publicationDate:job.publicationDate,board:job.input,controllerStatus:result.status,production:evidence,results:result.results,reused:result.reused===true});await saveNight(stateFile,state);
  if(!['FINISHED','PUBLICATION_BLOCKED'].includes(result.status)){state.status=result.status;break}}
  if(state.status==='RUNNING')state.status=state.readyCount===jobs.length?'FINISHED':'NEEDS_REVIEW';return state;

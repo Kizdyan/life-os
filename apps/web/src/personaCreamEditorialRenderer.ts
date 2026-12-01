@@ -14,6 +14,7 @@ export function creamEditorialCopy(slide:EditorialSlide){
  return {kicker:slide.kicker??'',headline:parts[0],body:parts.slice(1).join('\n\n')};
 }
 export function creamEditorialRubric(topic:string){return /музык|композитор|звук|тишин|тон[а-яё]/iu.test(topic)?'КИНО И МУЗЫКА':/акт[её]р|игр[аеы]|роль/iu.test(topic)?'АКТЁРСКОЕ МАСТЕРСТВО':'КИНО'}
+export function creamUsesDarkPanel(slide:EditorialSlide,index:number,bodyLines:number){return slide.creamPanel!=='light'&&bodyLines>0&&(index===0||(index===1&&bodyLines>=3))}
 export async function renderCreamEditorial(slide:EditorialSlide,index:number,blob:Blob,rubric=''):Promise<Blob>{
  const copy=creamEditorialCopy(slide);if(!copy.kicker)copy.kicker=rubric;
  const fonts=await Promise.all([document.fonts.load('400 106px "Persona Editorial Literata"',copy.headline),document.fonts.load('400 48px "Persona Editorial Golos"',copy.kicker+' '+copy.body+' Искусство')]);
@@ -34,7 +35,7 @@ export async function renderCreamEditorial(slide:EditorialSlide,index:number,blo
  const body=measure(copy.body,928,48,42,'Persona Editorial Golos',400,1.28,5);
  const titleY=copy.kicker?(index===0?146:134):80;
  const imageY=Math.max(340,titleY+headline.lines.length*headline.step+44);
- const panel=body.lines.length>0&&(index===0||(index===1&&body.lines.length>=3));
+ const panel=creamUsesDarkPanel(slide,index,body.lines.length);
  const footer=body.lines.length?body.lines.length*body.step+(panel?114:150):80;
  const imageEnd=Math.min(1350-footer,imageY+740),imageH=imageEnd-imageY;
  if(imageH<360)throw Error('Недостаточно места для содержательного изображения Cream Editorial');

@@ -9,6 +9,12 @@ export async function readEditorialProductionAsset(env,id,sha256){
  return readCommonsImage(editorialImageCache(env),asset);
 }
 async function bounded(path){const s=await lstat(path);if(!s.isFile()||s.size>128*1024)throw Error('Invalid handoff artifact');return readFile(path,'utf8')}
+/** Version-bound external feedback is evidence, never an author's approval. */
+export async function readIndependentEditorialFeedback(directory,sha256,publicationDate){
+ let f;try{f=JSON.parse(await bounded(join(directory,'independent-editorial-feedback.json')))}catch(error){if(error.code==='ENOENT')return null;throw error}
+ if(f.version!==1||f.kind!=='independent-editorial-feedback'||f.producerSha256!==sha256||f.publicationDate!==publicationDate||f.status!=='NEEDS_REVISION'||f.approved!==false||f.published!==false||!/^https:\/\/github\.com\/Kizdyan\/life-os\/pull\/233#issuecomment-\d+$/.test(f.sourceUrl??'')||!Array.isArray(f.remarks)||!f.remarks.length||f.remarks.length>8||f.remarks.some(r=>typeof r!=='string'||!r.trim()||r.length>600))throw Error('Independent feedback does not match this producer version');
+ return f;
+}
 /** Technical export evidence only, never source/artistic or author approval. */
 export async function verifyEditorialProductionExport(directory,{id,sha256}){
  const out=join(directory,'export'),post=JSON.parse(await bounded(join(out,'draft.json'))),qa=JSON.parse(await bounded(join(out,'browser-QA.json'))),summary=JSON.parse(await bounded(join(out,'visual-review-summary.json')));
@@ -41,7 +47,10 @@ export async function readEditorialHandoffs(root){
     else if(target!==resolve(dir)){const next=basename(target);if(!/^[a-f0-9-]{36}-[A-Za-z0-9_-]{1,80}$/.test(next))throw Error('Invalid corrected producer');productionStage='SUPERSEDED_BY_CORRECTION';supersededBy=next}
     else try{exportVerification=await verifyEditorialProductionExport(dir,{id:name,sha256});productionStage=exportVerification.status==='AUTHOR_REVIEW_REQUIRED'?'AWAITING_AUTHOR_REVIEW':'EXPORT_COMPLETE_NEEDS_REVISION'}catch{productionStage='EXPORT_EVIDENCE_INCOMPLETE'}
    }
-   const blockers=['SOURCE_REVIEW_REQUIRED','AUTHOR_REVIEW_REQUIRED'];
+   if(p?.productionWarnings?.includes('LOCALIZED_TITLE_SOURCE_UNAVAILABLE')&&productionStage==='AWAITING_AUTHOR_REVIEW')productionStage='LOCALIZED_TITLE_SOURCE_RECHECK';
+   const independentFeedback=await readIndependentEditorialFeedback(dir,sha256,p?.publicationDate);
+   if(independentFeedback)productionStage='INDEPENDENT_NEEDS_REVISION';
+   const blockers=['SOURCE_REVIEW_REQUIRED','AUTHOR_REVIEW_REQUIRED',...(independentFeedback?['INDEPENDENT_EDITORIAL_REVISION_REQUIRED']:[])];
    if(!p?.caption?.trim())blockers.push('CAPTION_MISSING');
    if(!Array.isArray(p?.slides)||p.slides.length<5)blockers.push('SLIDES_INCOMPLETE');
    // A text requirement, prompt or assetStatus flag is not delivered image bytes.

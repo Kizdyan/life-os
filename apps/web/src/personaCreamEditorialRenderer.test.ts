@@ -12,3 +12,8 @@ it('refuses invalid crop metadata and keeps landscape sources bounded',()=>{
  const crop=creamPhotoCrop(1920,1080,952,600);expect(crop.x).toBeGreaterThanOrEqual(0);expect(crop.x+crop.width).toBeLessThanOrEqual(1920);
  expect(creamEditorialRubric('Работа композитора')).toBe('КИНО И МУЗЫКА');
 });
+
+it('keeps existing Cream panels while allowing an explicit light editorial revision',async()=>{
+ const {creamUsesDarkPanel}=await import('./personaCreamEditorialRenderer');const slide={id:'test',text:'Заголовок',visual:'text' as const,photoDirection:''};
+ expect(creamUsesDarkPanel(slide,0,3)).toBe(true);expect(creamUsesDarkPanel({...slide,creamPanel:'light'},0,3)).toBe(false);expect(creamUsesDarkPanel(slide,2,3)).toBe(false);
+});

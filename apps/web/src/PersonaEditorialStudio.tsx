@@ -49,7 +49,7 @@ const visualLabels:{id:EditorialPreset;name:string}[]=[
  {id:'chocolate-graphite',name:'Шоколад / графит'}
 ];
 const status=(post:EditorialPost)=>editorialStageLabel(post);
-const productionStageLabels:Record<string,string>={AWAITING_AUTHOR_REVIEW:'Пять слайдов готовы · ожидают решения автора',EXPORT_COMPLETE_NEEDS_REVISION:'Экспорт готов · есть замечания',EXPORT_FAILED:'Черновик сохранён · экспорт прерван',EXPORT_EVIDENCE_INCOMPLETE:'Черновик сохранён · комплект экспорта требует проверки',SUPERSEDED_BY_CORRECTION:'Исходный черновик сохранён · есть исправленная редакция'};
+const productionStageLabels:Record<string,string>={LOCALIZED_TITLE_SOURCE_RECHECK:'Пять слайдов собраны · русское название требует проверки источника',INDEPENDENT_NEEDS_REVISION:'Есть независимые редакционные замечания · нужна доработка',AWAITING_AUTHOR_REVIEW:'Пять слайдов готовы · ожидают решения автора',EXPORT_COMPLETE_NEEDS_REVISION:'Экспорт готов · есть замечания',EXPORT_FAILED:'Черновик сохранён · экспорт прерван',EXPORT_EVIDENCE_INCOMPLETE:'Черновик сохранён · комплект экспорта требует проверки',SUPERSEDED_BY_CORRECTION:'Исходный черновик сохранён · есть исправленная редакция'};
 const CHECKLIST_TEXT=[
  'Каждый слайд читается за ≤4 секунды на телефоне при 1080×1350.',
  'Первый слайд создаёт вопрос или напряжение, а не резюмирует тему.',

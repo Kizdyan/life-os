@@ -30,6 +30,7 @@ export function importProductionHandoff(raw:unknown){
  });
  const packet={title:p.title??p.slides[0]?.headline??p.slides[0]?.text,angle:p.angle??x.draft.summary,caption:p.caption??'',slides} as ResearchPacket;
  const post=importFreshResearchCarousel('editorial-local-'+x.sha256.slice(0,32),JSON.stringify(packet),undefined,undefined,{allowEmptyCaption:true});
+ if((p.presentation as {creamLowerPanel?:string}|undefined)?.creamLowerPanel==='light')post.slides.forEach(slide=>{slide.creamPanel='light'});
  if(typeof p.publicationDate==='string')post.scheduledDate=p.publicationDate;
  post.research={...post.research!,provider:'local-worker',production:{id:x.id,sha256:x.sha256},...(typeof p.musicProposal==='string'&&p.musicProposal.length<=1200?{musicProposal:p.musicProposal}:{})};validatePost(post);return post;
 }
