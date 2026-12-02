@@ -19,7 +19,11 @@ The image-query controller excluded real film publicity, then refined an empty s
 
 ## Verification
 
-108 targeted Node tests PASS; 23 frontend tests PASS; web TypeScript check PASS; actual review frontend build PASS. Real local source intake obtained four full-resolution Good Fortune stills and one official poster; rejected undersized previews. The production run is recorded separately in the canonical night-state file and must not be inferred successful from tests.
+110 targeted Node tests PASS; 23 frontend tests PASS; web TypeScript check PASS; actual review frontend build PASS. Real local source intake obtained four full-resolution Good Fortune stills and one official poster; rejected undersized previews. The production run is recorded separately in the canonical night-state file and must not be inferred successful from tests.
+
+## Observed production correction
+
+The real local source checker returned eleven proposals despite the object schema maxProperties=8. The controller rejected it without mutating the draft. The outgoing contract now uses a bounded array (maxItems=8), retains unique-path/value/source checks, and gives actionable count feedback. Legacy map checkpoints remain readable. The active retry was not restarted.
 
 ## Limits
 
