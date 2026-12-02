@@ -83,13 +83,13 @@ function permittedOrigin(origin,musicPort){
  return allowed||Number.isInteger(musicPort)&&musicPort>=1024&&musicPort<=65535&&
   (origin==='http://localhost:'+musicPort||origin==='http://127.0.0.1:'+musicPort);
 }
-async function ollamaHasModel(model){
- try{const response=await fetch('http://127.0.0.1:11434/api/tags',{signal:AbortSignal.timeout(1500)});const body=await response.json();return Boolean(response.ok&&body?.models?.some(entry=>entry?.name===model))}catch{return false}
+async function ollamaHasModel(model,endpoint='http://127.0.0.1:11434'){
+ try{const response=await fetch(endpoint+'/api/tags',{signal:AbortSignal.timeout(1500)});const body=await response.json();return Boolean(response.ok&&body?.models?.some(entry=>entry?.name===model))}catch{return false}
 }
 async function health(config){
  const ffmpeg=Boolean(config.ffmpegDir&&await exists(join(config.ffmpegDir,process.platform==='win32'?'ffmpeg.exe':'ffmpeg'))&&await exists(join(config.ffmpegDir,process.platform==='win32'?'ffprobe.exe':'ffprobe')));
  const whisper=Boolean(config.whisperCli&&config.whisperModel&&await exists(config.whisperCli)&&await exists(config.whisperModel));
- const ollama=modelName.test(config.ollamaModel)&&await ollamaHasModel(config.ollamaModel);
+ const ollama=modelName.test(config.ollamaModel)&&await ollamaHasModel(config.ollamaModel,referenceProviderOptions(config.apiEnv??process.env)?.endpoint);
  const unavailable=[!ffmpeg?'FFmpeg/FFprobe':null,!whisper?'Whisper CLI or multilingual model':null,!ollama?'Ollama model '+config.ollamaModel:null].filter(Boolean);
  return {ok:unavailable.length===0,components:{ffmpeg,whisper,ollama},reason:unavailable.length?unavailable.join('; ')+' unavailable':null};
 }
