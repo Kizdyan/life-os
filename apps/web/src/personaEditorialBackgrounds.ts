@@ -16,7 +16,7 @@ export function validCinematicBackground(value:unknown):value is CinematicBackgr
  if(b.provenance?.provider==='wikimedia-commons'&&(b.provenance.generated!==false||!['CC0','Public domain'].includes(b.provenance.license??'')||!/^https:\/\/commons\.wikimedia\.org\/wiki\//.test(b.provenance.sourceUrl??'')))return false;
  if(b.provenance?.provider==='official-film-publicity'){
   const p=b.provenance,safe=(value:string|undefined,host:string)=>{try{const u=new URL(value??'');return u.protocol==='https:'&&u.hostname===host&&!u.username&&!u.password&&!u.port}catch{return false}};
-  if(p.generated!==false||p.license!=='Copyrighted publicity material'||p.rightsStatus!=='PUBLICATION_PERMISSION_UNCONFIRMED'||p.usageCheck?.scope!=='private-author-review-only'||!p.filmTitle?.trim()||!/^[a-f0-9]{64}$/.test(p.sourcePageSha256??'')||!safe(p.sourceUrl,'www.lionsgatepublicity.com')||!/^\/theatrical\/[a-z0-9-]+$/.test(new URL(p.sourceUrl!).pathname)||!safe(p.downloadUrl,'lionsgate.brightspotcdn.com'))return false;
+  if(p.generated!==false||p.license!=='Copyrighted publicity material'||p.rightsStatus!=='PUBLICATION_PERMISSION_UNCONFIRMED'||p.usageCheck?.scope!=='private-author-review-only'||!p.filmTitle?.trim()||!/^[a-f0-9]{64}$/.test(p.sourcePageSha256??'')||!safe(p.sourceUrl,'www.lionsgatepublicity.com')||!/^\/theatrical\/[a-z0-9-]+$/.test(new URL(p.sourceUrl!).pathname)||!safe(p.downloadUrl,'lionsgate.brightspotcdn.com')||new URL(p.sourceUrl!).pathname!=='/theatrical/'+p.filmTitle.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''))return false;
  }
  return Object.hasOwn(config.library,b.libraryId)&&
   (b.generatedRef===undefined?b.sha256===undefined:
