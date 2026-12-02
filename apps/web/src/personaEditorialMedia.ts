@@ -538,7 +538,7 @@ export async function editorialImageProvenance(post:EditorialPost){
    const digest=await sha(stored.blob);if(digest!==s.background.sha256)throw Error('SHA-256 фона изменился');
    return {slideId:s.id,source:['wikimedia-commons','official-film-publicity'].includes(s.background.provenance?.provider??'')?'source-photograph':'provider-generated',sha256:digest,originalRef:s.background.generatedRef,...s.background.provenance,
     generationMode:['wikimedia-commons','official-film-publicity'].includes(s.background.provenance?.provider??'')?'not-generated':s.background.provenance?.provider==='codex-imagegen'?'external-tool-import':s.background.provenance?'worker-api':'legacy-metadata-incomplete',
-    ...(s.background.focalPoint?{cropFocalPoint:s.background.focalPoint}:{}),
+    ...(s.background.fit?{imageFit:s.background.fit}:{}),...(s.background.focalPoint?{cropFocalPoint:s.background.focalPoint}:{}),
     ...treatment,...(post.compositionPreset?{v1AssetReused:fridgeV1Images.some(asset=>asset.sha256===digest)&&s.background.provenance?.provider==='codex-imagegen'}:{})};
   }
   if(s.background){

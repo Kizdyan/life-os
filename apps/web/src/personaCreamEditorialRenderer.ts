@@ -45,7 +45,11 @@ export async function renderCreamEditorial(slide:EditorialSlide,index:number,blo
  draw(headline,76,titleY);
  // Approved examples use inset photographic windows, not full-bleed bands.
  const imageX=index===0?40:64,imageW=1080-imageX*2,image=await createImageBitmap(blob);
- try{const crop=creamPhotoCrop(image.width,image.height,imageW,imageH,slide.background?.focalPoint);c.drawImage(image,crop.x,crop.y,crop.width,crop.height,imageX,imageY,imageW,imageH)}finally{image.close()}
+ try{if(slide.background?.fit==='contain'){
+  // Publicity posters retain their whole composition and credits inside the same paper window.
+  const scale=Math.min(imageW/image.width,imageH/image.height),width=image.width*scale,height=image.height*scale;
+  c.drawImage(image,imageX+(imageW-width)/2,imageY+(imageH-height)/2,width,height);
+ }else{const crop=creamPhotoCrop(image.width,image.height,imageW,imageH,slide.background?.focalPoint);c.drawImage(image,crop.x,crop.y,crop.width,crop.height,imageX,imageY,imageW,imageH)}}finally{image.close()}
  if(body.lines.length){
   if(panel){c.fillStyle='#29231D';c.fillRect(0,imageEnd,1080,1350-imageEnd);c.fillStyle='#F2E9DC';draw(body,76,imageEnd+50)}
   else{c.fillStyle=ink;c.globalAlpha=.5;c.fillRect(76,imageEnd+40,144,1.5);c.globalAlpha=1;draw(body,76,imageEnd+76)}

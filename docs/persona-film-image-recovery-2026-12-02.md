@@ -13,12 +13,13 @@ The image-query controller excluded real film publicity, then refined an empty s
 - Keep source URL, original bytes/SHA-256, film identity, actual photo credits and available terms evidence.
 - Send the real candidate image thumbnails to the existing local Vision model. Reject uncertain, duplicate or wrong-work selections. Maximum two retrieval attempts; an unchanged rejected pool cannot cause another inference.
 - Preserve a content/model/feedback-bound image-selection checkpoint and verify original bytes on resume. Old single-word query checkpoints are not reused.
+- Keep portrait publicity posters uncropped inside the same Cream photo window; preserve the normal crop for landscape stills.
 - Pass official source photos through the existing Worker → Editorial Desk → Canvas export without labelling them generated. Preserve private-review restrictions in exported provenance.
 - A specific stopped task can resume with explicit checkpoint/task arguments and max-tasks=1. The global STOP remains present; unrelated jobs cannot start through this override.
 
 ## Verification
 
-108 targeted Node tests PASS; 19 frontend tests PASS; web TypeScript check PASS; actual review frontend build PASS. Real local source intake obtained four full-resolution Good Fortune stills and one official poster; rejected undersized previews. The production run is recorded separately in the canonical night-state file and must not be inferred successful from tests.
+108 targeted Node tests PASS; 23 frontend tests PASS; web TypeScript check PASS; actual review frontend build PASS. Real local source intake obtained four full-resolution Good Fortune stills and one official poster; rejected undersized previews. The production run is recorded separately in the canonical night-state file and must not be inferred successful from tests.
 
 ## Limits
 
