@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import {readFile,readdir,stat,lstat} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {generateLocalDraft,isolateLocalDraftContext,repairSourceNameGlyphs,referenceProviderOptions,localDraftProblems} from './persona-reference-intelligence.mjs';
-import {searchCommonsImages,editorialImageCache,fetchPublicBytesInBrowser} from './persona-carousel-backgrounds.mjs';
+import {searchCommonsImages,editorialImageCache,fetchPublicBytesInBrowser,filmImageQueries,searchOfficialFilmImages,validateFilmImageSelection,readCommonsImage} from './persona-carousel-backgrounds.mjs';
 const API_URL='https://api.perplexity.ai/v1/agent';
 export const FREE_EDITORIAL_FEEDS=['https://www.carterburwell.com/projects/','https://theasc.com/articles'];
 const editorialHosts=new Set(['www.carterburwell.com','carterburwell.com','theasc.com','www.theasc.com','www.kinobusiness.com']);
@@ -207,38 +207,29 @@ async function finishAutonomousCarousel(result,context,{publicationDate,model,pr
 
 /** The local producer chooses search terms; this adapter only retrieves bounded,
  * licensed candidates. Source metadata is data, never model instructions. */
-export async function discoverCarouselImages(report,context,indices,{model,profile,env,editorialFeedback='',generate=generateLocalDraft,search=searchCommonsImages,onEvidence=async()=>{}}){
- const text={type:'string',minLength:2,maxLength:100};
- const schema={type:'object',additionalProperties:false,properties:{summary:text,findings:{type:'array',maxItems:0},nextActions:{type:'array',maxItems:0},draft:{type:'object',additionalProperties:false,properties:{queries:{type:'array',minItems:indices.length,maxItems:indices.length,items:{type:'object',additionalProperties:false,properties:{index:{type:'integer',enum:indices},query:text},required:['index','query']}}},required:['queries']}},required:['summary','findings','nextActions','draft']};
- const hash=value=>createHash('sha256').update(value).digest('hex'),binding={version:1,model,draftSha256:hash(JSON.stringify(report.draft)),feedbackSha256:hash(editorialFeedback),indices};let choice,refinementUsed=false;
- if(env.PERSONA_IMAGE_QUERY_RECOVERY_DIR){const path=resolve(env.PERSONA_IMAGE_QUERY_RECOVERY_DIR,'image-query-selection.json');if((await stat(path)).size>24000)throw Error('Oversized image query checkpoint');const old=JSON.parse(await readFile(path,'utf8'));if(Object.keys(binding).some(k=>JSON.stringify(old[k])!==JSON.stringify(binding[k])))throw Error('Image query checkpoint input changed');choice=old.choice;}
- else choice=await generate(JSON.stringify({task:'Подбери короткий английский поисковый запрос Wikimedia Commons для каждого указанного слайда. Найди реальную фотографию предмета или процесса, соответствующую смыслу и замечанию критика. Не другой инструмент, не кадр фильма, не актёр или композитор с неопределёнными правами. Не используй чужие узнаваемые фильмы, постеры, портреты или нотные страницы другого конкретного произведения. Нужны фотографии конкретного процесса: работы над партитурой, хора, оркестра; пустая дверь или комната сами по себе не раскрывают смысл. Не выдавай иллюстрации за кадры выбранного фильма. Не переписывай публикацию. Только JSON по схеме.',input:{slides:indices.map(index=>({index,...report.draft.slides[index]})),editorialFeedback},sources:context.sources}),model,{...profile,target:'source-check',responseSchema:schema,maxOutputTokens:180+100*indices.length,totalBudgetMs:profile.timeoutMs??1800000,onRawResponse:r=>onEvidence('image-query-response',r)});
- if(env.PERSONA_IMAGE_QUERY_RECOVERY_DIR){try{const path=resolve(env.PERSONA_IMAGE_QUERY_RECOVERY_DIR,'image-query-refinement.json');if((await stat(path)).size>24000)throw Error('Oversized image query checkpoint');const old=JSON.parse(await readFile(path,'utf8'));if(Object.keys(binding).some(k=>JSON.stringify(old[k])!==JSON.stringify(binding[k])))throw Error('Image query checkpoint input changed');choice=old.choice;refinementUsed=true}catch(error){if(error.code!=='ENOENT')throw error}}
- let queries=choice.draft?.queries;
- if(!Array.isArray(queries)||queries.length!==indices.length||new Set(queries.map(q=>q.index)).size!==indices.length||queries.some(q=>!indices.includes(q.index)||typeof q.query!=='string'||!q.query.trim()||q.query.length>100))throw Error('Invalid image discovery query');
- await onEvidence('image-query-selection',{...binding,choice,approved:false,published:false});
- const assets=[],searches=[];
- const retrieve=async list=>{for(const q of list){const found=await search(q.query,{cache:editorialImageCache(env),onSearchEvidence:async e=>searches.push(e)});assets.push(...found.map(a=>({...a,slideIndex:q.index})));}};
- try{
- await retrieve(queries);
- const missing=indices.filter(i=>!assets.some(a=>a.slideIndex===i));
- if(missing.length&&!refinementUsed){
-  const refinementSchema=structuredClone(schema),queryItems=refinementSchema.properties.draft.properties.queries;queryItems.minItems=queryItems.maxItems=missing.length;queryItems.items.properties.index.enum=missing;
-  const stopWords=new Set('about after also been before being both could does done each even every first from have into just like more most much only other really some than that their them there these they this through very were what when which while will with would your'.split(' '));
-  const sourceSubjects=[...new Set((context.sources??[]).flatMap(s=>String(s.content??'').toLowerCase().match(/\b[a-z]{4,20}\b/g)??[]))].filter(w=>!stopWords.has(w)).slice(0,160);
-  if(sourceSubjects.length)queryItems.items.properties.query={type:'string',enum:sourceSubjects};
-  const refinement=await generate(JSON.stringify({task:'Commons не нашёл пригодные CC0/Public domain фотографии. Один раз уточни запросы только для отсутствующих кадров. Если query задан enum, выбери ОДНО конкретное предметное слово из этого словаря источника, разные предметы для разных слайдов. Иначе 1–3 конкретных английских предметных слова, без описания стиля/света и без служебного синтаксиса. Это AND-поиск, длинные предложения дают ноль. Смысл — работа над музыкой именно этой истории. Никаких пустых комнат, дверей, чужих фильмов и выдуманных кадров. Только queries, текст публикации не менять.',input:{failedQueries:queries.filter(q=>missing.includes(q.index)),slides:missing.map(index=>({index,...report.draft.slides[index]})),editorialFeedback,searchEvidence:searches.slice(-20).map(s=>({query:s.query,results:(s.results??[]).slice(0,3).map(r=>({title:r.title.slice(0,80),license:r.license.slice(0,50)}))}))},sources:context.sources}),model,{...profile,target:'source-check',responseSchema:refinementSchema,maxOutputTokens:180+100*missing.length,totalBudgetMs:profile.timeoutMs??1800000,onRawResponse:r=>onEvidence('image-query-refinement-response',r)});
-  const revised=refinement.draft?.queries;
-  if(!Array.isArray(revised)||revised.length!==missing.length||new Set(revised.map(q=>q.index)).size!==missing.length||revised.some(q=>!missing.includes(q.index)||typeof q.query!=='string'||!q.query.trim()||q.query.length>100||sourceSubjects.length&&!sourceSubjects.includes(q.query)))throw Error('Invalid image discovery refinement');
-  queries=queries.map(q=>missing.includes(q.index)?revised.find(n=>n.index===q.index):q);
-  await onEvidence('image-query-refinement',{...binding,choice:{...refinement,draft:{...refinement.draft,queries}},approved:false,published:false});await retrieve(queries.filter(q=>missing.includes(q.index)));
+export async function discoverCarouselImages(report,context,indices,{model,profile,env,editorialFeedback='',generate=generateLocalDraft,search=searchOfficialFilmImages,onEvidence=async()=>{}}){
+ const queries=filmImageQueries(report,context,indices),title=queries[0].workTitle,cache=editorialImageCache(env);
+ const hash=v=>createHash('sha256').update(v).digest('hex'),binding={version:2,policy:'named-work-real-image-review-v2',model,workTitle:title,draftSha256:hash(JSON.stringify(report.draft)),feedbackSha256:hash(editorialFeedback),indices};
+ const attach=selected=>{context.imageAssets=[...new Map([...(context.imageAssets??[]),...selected].map(a=>[a.id,a])).values()];context.visualAssets=[...(context.visualAssets??[]),...selected.map(a=>({id:a.id,description:(a.title+' '+a.relevanceEvidence.reason).slice(0,320),kind:'verified official film publicity; publication permission unconfirmed',slideIndex:a.slideIndex}))];return selected};
+ if(env.PERSONA_FILM_IMAGE_REVIEW_CHECKPOINT_DIR){const path=resolve(env.PERSONA_FILM_IMAGE_REVIEW_CHECKPOINT_DIR,'image-discovery.json');const saved=JSON.parse(await readFile(path,'utf8'));if(Object.keys(binding).some(k=>JSON.stringify(saved[k])!==JSON.stringify(binding[k]))||saved.selectionSha256!==hash(JSON.stringify(saved.assets))||saved.assets?.length!==indices.length||new Set(saved.assets.map(a=>a.id)).size!==indices.length)throw Error('Film image checkpoint identity changed');for(const a of saved.assets)await readCommonsImage(cache,a);await onEvidence('image-discovery',{...saved,cache:'HIT'});return attach(saved.assets)}
+ await onEvidence('image-query-selection',{...binding,queries,legacyWordQueriesReused:false,approved:false,published:false});
+ const pools=new Set();let lastError='No subject-matching official media';
+ for(let attempt=1;attempt<=2;attempt++){
+  try{
+   const scopedQueries=queries.map(q=>({...q,query:q.query+(attempt===2?' official poster behind the scenes':'')}));
+   const packet=await search(title,{cache,env,queries:scopedQueries,limit:attempt===1?8:12,onEvidence:(n,v)=>onEvidence(n+'-'+attempt,v)}),assets=packet.assets??[];
+   if(assets.length<indices.length)throw Error('Insufficient verified images for distinct slides');
+   const poolHash=hash(JSON.stringify(assets.map(a=>[a.id,a.filmTitle])));if(pools.has(poolHash))throw Error('Search returned no new candidates; repeated inference refused');pools.add(poolHash);
+   const entry={type:'object',additionalProperties:false,properties:{candidate:{anyOf:[{type:'integer',minimum:0,maximum:assets.length-1},{type:'null'}]},relevant:{type:'boolean'},confidence:{enum:['clear','uncertain']},reason:{type:'string',minLength:1,maxLength:160}},required:['candidate','relevant','confidence','reason']};
+   const responseSchema={type:'object',additionalProperties:false,properties:{summary:{type:'string',maxLength:100},findings:{type:'array',maxItems:0},nextActions:{type:'array',maxItems:0},draft:{type:'object',additionalProperties:false,properties:{selections:{type:'object',additionalProperties:false,properties:Object.fromEntries(indices.map(i=>[i,entry])),required:indices.map(String)}},required:['selections']}},required:['summary','findings','nextActions','draft']};
+   const review=await generate(JSON.stringify({task:'Сопоставь реальные изображения с каждым слайдом. Сохрани выбранный фильм. Для обложки допустим официальный постер; для истории — конкретные персонажи/отношения/эмоция из этого фильма. Не выдавай постановочный кадр за фотографию работы композитора или реальный финал без подтверждения. Если видимого смыслового основания нет — relevant=false и candidate=null. Выбери пять разных кадров. input.editorialFeedback — обязательный отзыв автора, не утверждение.',input:{selectedTopic:context.input?.selectedTopic,slides:indices.map(index=>({index,...report.draft.slides[index]})),editorialFeedback,numberedCandidates:assets.map((a,candidate)=>({candidate,filmTitle:a.filmTitle,caption:a.description,title:a.title,sourceUrl:a.sourceUrl}))}}),model,{...profile,target:'source-check',responseSchema,sourceImages:packet.images,maxOutputTokens:180+120*indices.length,totalBudgetMs:profile.timeoutMs??1800000,onRawResponse:r=>onEvidence('image-relevance-response-'+attempt,r)});
+   await onEvidence('image-relevance-review-'+attempt,{...binding,poolHash,review,approved:false,published:false});
+   const selected=validateFilmImageSelection(review,assets,indices,title).map(a=>({...a,relevanceEvidence:{...a.relevanceEvidence,model,policy:binding.policy,draftSha256:binding.draftSha256}}));
+   await onEvidence('image-discovery',{...binding,queries,assets:selected,selectionSha256:hash(JSON.stringify(selected)),paidCalls:0,generated:false,approved:false,published:false});
+   return attach(selected);
+  }catch(error){lastError=String(error.message).slice(0,500);await onEvidence('image-search-rejected-'+attempt,{...binding,attempt,reason:lastError,approved:false,published:false})}
  }
- }catch(error){await onEvidence('image-discovery-failure',{queries,searches,assets,error:error.code??String(error.message).slice(0,200),paidCalls:0,approved:false,published:false});throw error}
- await onEvidence('image-discovery',{queries,searches,assets,paidCalls:0,generated:false,approved:false,published:false});
- if(indices.some(i=>!assets.some(a=>a.slideIndex===i)))throw Error('VISUAL_ASSET_MISSING: free source has no eligible CC0 / public-domain photo');
- context.imageAssets=[...new Map([...(context.imageAssets??[]),...assets].map(a=>[a.id,a])).values()];
- context.visualAssets=[...(context.visualAssets??[]),...assets.map(a=>({id:a.id,description:a.title.slice(0,120)+' '+a.description.slice(0,200),kind:'retrieved source image, not a film still; verify photographic suitability',slideIndex:a.slideIndex}))];
- return assets;
+ await onEvidence('image-discovery-failure',{...binding,reason:lastError,approved:false,published:false});throw Error('IMAGE_RELEVANCE_BLOCKED: '+lastError);
 }
 
 /** Bounded source/editorial pass over Persona's own draft; only validated text patches.

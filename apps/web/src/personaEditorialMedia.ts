@@ -536,8 +536,8 @@ export async function editorialImageProvenance(post:EditorialPost){
    const stored=await readEditorialImageByRef(s.background.generatedRef);
    if(!stored)throw Error('Отсутствует оригинал созданного фона');
    const digest=await sha(stored.blob);if(digest!==s.background.sha256)throw Error('SHA-256 фона изменился');
-   return {slideId:s.id,source:s.background.provenance?.provider==='wikimedia-commons'?'source-photograph':'provider-generated',sha256:digest,originalRef:s.background.generatedRef,...s.background.provenance,
-    generationMode:s.background.provenance?.provider==='wikimedia-commons'?'not-generated':s.background.provenance?.provider==='codex-imagegen'?'external-tool-import':s.background.provenance?'worker-api':'legacy-metadata-incomplete',
+   return {slideId:s.id,source:['wikimedia-commons','official-film-publicity'].includes(s.background.provenance?.provider??'')?'source-photograph':'provider-generated',sha256:digest,originalRef:s.background.generatedRef,...s.background.provenance,
+    generationMode:['wikimedia-commons','official-film-publicity'].includes(s.background.provenance?.provider??'')?'not-generated':s.background.provenance?.provider==='codex-imagegen'?'external-tool-import':s.background.provenance?'worker-api':'legacy-metadata-incomplete',
     ...(s.background.focalPoint?{cropFocalPoint:s.background.focalPoint}:{}),
     ...treatment,...(post.compositionPreset?{v1AssetReused:fridgeV1Images.some(asset=>asset.sha256===digest)&&s.background.provenance?.provider==='codex-imagegen'}:{})};
   }

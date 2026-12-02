@@ -47,7 +47,7 @@ export function productionBackground(postId:string,assetId:string):CinematicBack
 export async function prepareEditorialBackgrounds(post:EditorialPost):Promise<EditorialPost>{
  for(const [i,slide] of post.slides.entries()){
   const bg=slide.background;if(!bg?.generatedRef)continue;
-  if(bg.provenance?.provider==='wikimedia-commons'){
+  if(['wikimedia-commons','official-film-publicity'].includes(bg.provenance?.provider??'')){
    const stored=await readEditorialImageByRef(bg.generatedRef);if(!stored||await personaSha256(await stored.blob.arrayBuffer())!==bg.sha256)throw Error('Сохранённая фотография отсутствует или изменена');continue;
   }
   const asset=images.find(a=>a.sha256===bg.sha256);if(!asset)throw Error('Unknown production image hash');

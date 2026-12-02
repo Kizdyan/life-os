@@ -5,10 +5,14 @@ import {personaWorkerUrl} from './personaWorkerUrl';
 import {personaSha256} from './personaBrowserIntegrity';
 import {readEditorialImageByRef,saveEditorialImage} from './personaEditorialMedia';
 import type {CinematicBackground} from './personaEditorialBackgrounds';
-type SourcePhoto={id:string;sha256:string;provider:string;generated:boolean;sourceUrl:string;downloadUrl:string;title:string;author:string;license:string;licenseUrl:string;fetchedAt:string;mime:string;query:string};
+type SourcePhoto={id:string;sha256:string;provider:string;generated:boolean;sourceUrl:string;downloadUrl:string;title:string;author:string;license:string;licenseUrl?:string;fetchedAt:string;mime:string;query?:string;filmTitle?:string;sourcePageSha256?:string;rightsStatus?:string;usageCheck?:Record<string,unknown>};
 type Handoff={id:string;sha256:string;status:string;draft:{summary?:string;draft?:Record<string,unknown>;imageAssets?:SourcePhoto[]}};
 export function sourcePhotoBackground(postId:string,a:SourcePhoto):CinematicBackground{
  const safe=(value:string,host:string)=>{try{const u=new URL(value);return u.protocol==='https:'&&u.hostname===host&&!u.username&&!u.password&&!u.port}catch{return false}};
+ if(a.provider==='official-film-publicity'){
+  if(a.generated!==false||!/^[a-f0-9]{64}$/.test(a.sha256)||a.id!=='official-'+a.sha256||!safe(a.sourceUrl,'www.lionsgatepublicity.com')||!/^\/theatrical\/[a-z0-9-]+$/.test(new URL(a.sourceUrl).pathname)||!safe(a.downloadUrl,'lionsgate.brightspotcdn.com')||!a.filmTitle?.trim()||!/^[a-f0-9]{64}$/.test(a.sourcePageSha256??'')||a.rightsStatus!=='PUBLICATION_PERMISSION_UNCONFIRMED'||a.usageCheck?.scope!=='private-author-review-only'||a.license!=='Copyrighted publicity material'||!['image/jpeg','image/png'].includes(a.mime)||!Number.isFinite(Date.parse(a.fetchedAt)))throw Error('Непроверенное происхождение фотографии');
+  return {libraryId:'empty-stage',generatedRef:postId+'/bg-official-'+a.sha256.slice(0,24),sha256:a.sha256,provenance:{provider:'official-film-publicity',model:'Official film publicity',prompt:a.query?.trim()||a.title,createdAt:a.fetchedAt,generated:false,sourceUrl:a.sourceUrl,downloadUrl:a.downloadUrl,author:a.author,license:a.license,licenseUrl:a.licenseUrl,filmTitle:a.filmTitle,sourcePageSha256:a.sourcePageSha256,rightsStatus:a.rightsStatus,usageCheck:a.usageCheck}};
+ }
  if(a.provider!=='wikimedia-commons'||a.generated!==false||!/^[a-f0-9]{64}$/.test(a.sha256)||a.id!=='commons-'+a.sha256||!['CC0','Public domain'].includes(a.license)||!safe(a.sourceUrl,'commons.wikimedia.org')||!safe(a.downloadUrl,'upload.wikimedia.org')||!['image/jpeg','image/png'].includes(a.mime)||!a.query?.trim()||!Number.isFinite(Date.parse(a.fetchedAt)))throw Error('Непроверенное происхождение фотографии');
  return {libraryId:'empty-stage',generatedRef:postId+'/bg-commons-'+a.sha256.slice(0,24),sha256:a.sha256,provenance:{provider:'wikimedia-commons',model:'MediaWiki imageinfo',prompt:a.query,createdAt:a.fetchedAt,generated:false,sourceUrl:a.sourceUrl,downloadUrl:a.downloadUrl,author:a.author,license:a.license,licenseUrl:a.licenseUrl,rightsStatus:'AUTHOR_REVIEW_REQUIRED'}};
 }
@@ -39,7 +43,7 @@ export async function prepareProductionHandoff(raw:unknown){
  const handoff=raw as Handoff;
  for(const [i,slide] of post.slides.entries()){
   const id=(p.slides as Record<string,unknown>[])[i].assetId;if(typeof id!=='string')continue;
-  if(!id.startsWith('commons-')){slide.background=productionBackground(post.id,id);continue}
+  if(!id.startsWith('commons-')&&!id.startsWith('official-')){slide.background=productionBackground(post.id,id);continue}
   const a=handoff.draft.imageAssets?.find(v=>v.id===id);if(!a)throw Error('Отсутствует источник фотографии');
   const bg=sourcePhotoBackground(post.id,a),existing=await readEditorialImageByRef(bg.generatedRef!);
   let blob=existing?.blob;

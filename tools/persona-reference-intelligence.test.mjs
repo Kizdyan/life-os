@@ -260,3 +260,11 @@ test('director brief context and completeness cannot be mistaken for a generic r
  assert.doesNotThrow(()=>isolateLocalDraftContext(JSON.stringify({task:'Original director assignment',input:{}}),'director-brief'));
  assert.ok(localDraftProblems({draft:{}},'director-brief').includes('DIRECTOR_IDEA_MISSING'));
 });
+
+test('real local transport sends source image bytes and refuses malformed data before inference',async()=>{
+ let seen,calls=0;const server=createServer((req,res)=>{if(req.method==='GET'){res.end(JSON.stringify(req.url==='/api/ps'?{models:[]}:{models:[{name:'test-local',size:1024}]}));return}let b='';req.on('data',x=>b+=x);req.on('end',()=>{calls++;seen=JSON.parse(b);res.end(JSON.stringify({message:{content:JSON.stringify({summary:'Choice',findings:[],nextActions:[],draft:{selections:{}}})}}))})});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ try{const opts={target:'source-check',endpoint:'http://127.0.0.1:'+server.address().port,timeoutMs:1000,sourceImages:['/9j/AA=='],responseSchema:{type:'object'}};
+ await generateLocalDraft(JSON.stringify({task:'Match visible images'}),'test-local',opts);assert.deepEqual(seen.messages.at(-1).images,opts.sourceImages);assert.doesNotMatch(seen.messages[0].content,/Пиши body как/);assert.equal(calls,1);
+ await assert.rejects(generateLocalDraft(JSON.stringify({task:'Match'}),'test-local',{...opts,sourceImages:['not-an-image']}),/image/i);assert.equal(calls,1);
+ }finally{server.closeAllConnections();await new Promise(r=>server.close(r))}
+});

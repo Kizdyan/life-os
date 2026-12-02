@@ -4,6 +4,79 @@ import {createHash} from 'node:crypto';
 import {join,resolve} from 'node:path';
 import {inflateSync} from 'node:zlib';
 const config=JSON.parse(await readFile(new URL('../config/carousel-backgrounds.json',import.meta.url),'utf8'));
+const workKey=s=>String(s??'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const pressHost='www.lionsgatepublicity.com',pressCdn='lionsgate.brightspotcdn.com';
+const publicUrl=(value,hosts)=>{try{const u=new URL(value);return u.protocol==='https:'&&hosts.includes(u.hostname)&&!u.username&&!u.password&&!u.port?u.href:null}catch{return null}};
+export function filmImageQueries(report,context,indices){
+ const title=context.input?.selectedTopic?.originalWorkTitle??context.input?.selectedTopic?.workTitle;
+ if(typeof title!=='string'||!title.trim()||title.length>160)throw Error('WORK_CONTEXT_MISSING: image retrieval requires the selected work');
+ return indices.map(index=>{const slide=report.draft?.slides?.[index];if(!slide)throw Error('Invalid image slide');return {index,workTitle:title,query:JSON.stringify(title)+' '+String(slide.headline??'')+' '+String(slide.body??'')+' official film still scene'};});
+}
+/** Official provenance proves the work, never publication permission or relevance. */
+export function officialFilmCandidates(page,title){
+ const slug=title.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+ const expected='https://'+pressHost+'/theatrical/'+slug;
+ if(!publicUrl(page.url,[pressHost]))throw Error('Untrusted official source');
+ if(page.url!==expected)throw Error('WORK_IDENTITY_MISMATCH: official source belongs to another film');
+ if(!String(page.text??'').split('\n').some(line=>workKey(line)===workKey(title)))throw Error('WORK_IDENTITY_MISMATCH: official page is not the selected film');
+ return [...new Map((page.images??[]).filter(i=>publicUrl(i.src,[pressCdn])&&!/videothumb|logo|icon|background/i.test(new URL(i.src).pathname)).map(i=>[i.src,{...i,filmTitle:title,sourceUrl:expected}])).values()].slice(0,12);
+}
+export function validateFilmImageSelection(value,assets,indices,title){
+ const selections=value?.draft?.selections,selected=[],used=new Set();
+ if(!selections||Object.keys(selections).length!==indices.length)throw Error('IMAGE_RELEVANCE_REJECTED: incomplete visual decisions');
+ for(const index of indices){const s=selections[index],asset=assets[s?.candidate];
+  if(!asset||s.relevant!==true||s.confidence!=='clear'||typeof s.reason!=='string'||!s.reason.trim()||workKey(asset.filmTitle)!==workKey(title)||used.has(asset.id))throw Error('IMAGE_RELEVANCE_REJECTED: uncertain, unrelated or duplicate candidate');
+  used.add(asset.id);selected.push({...asset,slideIndex:index,relevanceEvidence:{candidate:s.candidate,reason:s.reason,modelReview:true,authorApproved:false}});
+ }
+ return selected;
+}
+async function sourceBrowser(env){
+ if(!env.PERSONA_PLAYWRIGHT_MODULE?.startsWith('file:///')||!env.CHROME_PATH)throw Error('Installed source browser not configured');
+ const {chromium}=await import(env.PERSONA_PLAYWRIGHT_MODULE);return chromium.launch({headless:true,executablePath:env.CHROME_PATH,timeout:15000});
+}
+/** Reads the studio's own public gallery. No accounts, trackers, signed download URLs or paid services. */
+export async function fetchOfficialFilmPage(title,{env=process.env}={}){
+ const slug=title.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');if(!slug||slug.length>160)throw Error('Invalid work title');
+ const url='https://'+pressHost+'/theatrical/'+slug,browser=await sourceBrowser(env);
+ try{const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage();
+  const cdp=await context.newCDPSession(page);let requests=0;
+  cdp.on('Fetch.requestPaused',e=>{const allowed=++requests<400&&publicUrl(e.request.url,[pressHost,pressCdn,'www.lionsgate.com']);void cdp.send(allowed?'Fetch.continueRequest':'Fetch.failRequest',{requestId:e.requestId,...(allowed?{}:{errorReason:'BlockedByClient'})}).catch(()=>{})});await cdp.send('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]});
+  await page.goto(url,{waitUntil:'domcontentloaded',timeout:20000});
+  await page.waitForFunction(t=>document.body.innerText.toLowerCase().includes(t.toLowerCase())||location.pathname==='/404',title,{timeout:15000});
+  const data=await page.evaluate(()=>({url:location.href,text:document.body.innerText,images:[...document.images].map(i=>{let p=i.parentElement,caption='';for(let n=0;p&&n<6;n++,p=p.parentElement){const s=(p.innerText??'').trim();if(s.length>8&&s.length<650){caption=s;break}}return {src:i.currentSrc||i.src,caption,width:i.naturalWidth,height:i.naturalHeight}})}));
+  officialFilmCandidates(data,title);let terms={url:'https://www.lionsgate.com/legal/terms-of-use',status:'UNAVAILABLE',checkedAt:new Date().toISOString()};
+  try{await page.goto(terms.url,{waitUntil:'domcontentloaded',timeout:10000});await page.waitForTimeout(1000);const text=await page.locator('body').innerText();if(text.trim().length>100)terms={...terms,status:'READ_RESTRICTIONS_REQUIRE_AUTHOR_REVIEW',sha256:imageHash(Buffer.from(text)),text:text.slice(0,12000)}}catch{}
+  return {...data,terms,fetchedAt:new Date().toISOString(),sha256:imageHash(Buffer.from(JSON.stringify(data)))};
+ }finally{await browser.close()}
+}
+/** Analysis thumbnails only; originals are byte-preserved for the existing Canvas. */
+export async function inspectSourceImages(assets,{cache,env=process.env}={}){
+ const browser=await sourceBrowser(env),rows=[];
+ try{const page=await browser.newPage();await page.goto('about:blank');
+  for(const a of assets){const bytes=await readFile(join(cache,a.sha256+(a.mime==='image/png'?'.png':'.jpg')));if(imageHash(bytes)!==a.sha256)throw Error('Source image hash mismatch');
+   rows.push(await page.evaluate(async({data,mime})=>{const blob=await(await fetch('data:'+mime+';base64,'+data)).blob(),i=await createImageBitmap(blob);if(i.width>20000||i.height>20000||i.width*i.height>40000000)throw Error('Oversized source image');const canvas=document.createElement('canvas'),scale=Math.min(1,640/Math.max(i.width,i.height));canvas.width=Math.round(i.width*scale);canvas.height=Math.round(i.height*scale);canvas.getContext('2d').drawImage(i,0,0,canvas.width,canvas.height);const result={width:i.width,height:i.height,image:canvas.toDataURL('image/jpeg',.8).split(',')[1]};i.close();return result},{data:bytes.toString('base64'),mime:a.mime}));
+  }return rows;
+ }finally{await browser.close()}
+}
+export async function searchOfficialFilmImages(title,{cache,env=process.env,fetchPage=fetchOfficialFilmPage,browserFetch=fetchPublicBytesInBrowser,onEvidence=async()=>{},limit=8}={}){
+ const checkpoint=join(cache,'official-pool-'+imageHash(Buffer.from(workKey(title)))+'.json');
+ try{const saved=JSON.parse(await readFile(checkpoint,'utf8'));if(saved.version!==1||workKey(saved.filmTitle)!==workKey(title)||Date.now()-Date.parse(saved.page.fetchedAt)>86400000||!saved.assets.length||saved.assets.some(a=>!validCommonsAsset(a)||workKey(a.filmTitle)!==workKey(title)))throw Error('Source pool checkpoint is stale or changed');for(const a of saved.assets)await readCommonsImage(cache,a);const assets=saved.assets.slice(0,limit),previews=await inspectSourceImages(assets,{cache,env});await onEvidence('official-image-source',{...saved.page,cache:'HIT',approved:false,published:false});return {assets,images:previews.map(r=>r.image)}}catch(e){if(e.code!=='ENOENT'&&!/stale/.test(e.message))throw e}
+ const page=await fetchPage(title,{env}),candidates=officialFilmCandidates(page,title),assets=[];await mkdir(cache,{recursive:true});
+ // The link and the actual source copyright are retained. Public download is NOT a license grant.
+ const usageCheck={status:'PUBLICATION_PERMISSION_UNCONFIRMED',termsUrl:'https://www.lionsgate.com/legal/terms-of-use',termsEvidence:page.terms??{status:'UNAVAILABLE'},copyrightNotice:String(page.text).split('\n').find(s=>/All Rights Reserved/i.test(s))??'All rights reserved',scope:'private-author-review-only'};
+ await onEvidence('official-image-source',{url:page.url,filmTitle:title,sha256:page.sha256,fetchedAt:page.fetchedAt,captions:candidates.map(c=>c.caption),usageCheck,approved:false,published:false});
+ for(const c of candidates.slice(0,limit)){
+  const response=await browserFetch(c.src,{hosts:[pressCdn],maxBytes:8*1024*1024,env});if(response.status!==200)continue;
+  const mime=response.bytes[0]===255?'image/jpeg':'image/png';if(!photoBytes(response.bytes,mime))continue;const sha256=imageHash(response.bytes),path=join(cache,sha256+(mime==='image/png'?'.png':'.jpg'));
+  try{await writeFile(path,response.bytes,{flag:'wx'})}catch(e){if(e.code!=='EEXIST')throw e;if(imageHash(await readFile(path))!==sha256)throw Error('Source cache changed')}
+  assets.push({id:'official-'+sha256,sha256,provider:'official-film-publicity',generated:false,filmTitle:title,title:c.caption||new URL(c.src).pathname.split('/').at(-1),description:c.caption||'Official '+title+' publicity artwork; depiction must be checked visually',sourceUrl:page.url,sourcePageSha256:page.sha256,downloadUrl:c.src,mime,width:c.width,height:c.height,author:/Photo Credit:\s*([^\n]+)/i.exec(c.caption??'')?.[1]??'Lionsgate',license:'Copyrighted publicity material',rightsStatus:'PUBLICATION_PERMISSION_UNCONFIRMED',usageCheck,fetchedAt:page.fetchedAt});
+ }
+ const previews=await inspectSourceImages(assets,{cache,env});for(let i=0;i<assets.length;i++)Object.assign(assets[i],{width:previews[i].width,height:previews[i].height});
+ const kept=assets.map((asset,i)=>({asset,image:previews[i].image})).filter(({asset})=>validCommonsAsset(asset));
+ await onEvidence('official-image-dimensions',{accepted:kept.length,rejected:assets.filter(a=>!validCommonsAsset(a)).map(a=>({id:a.id,width:a.width,height:a.height})),approved:false});
+ await writeFile(checkpoint,JSON.stringify({version:1,filmTitle:title,page:{url:page.url,sha256:page.sha256,fetchedAt:page.fetchedAt,usageCheck},assets:kept.map(r=>r.asset)},null,2));
+ return {assets:kept.map(r=>r.asset),images:kept.map(r=>r.image)};
+}
 export function browserSourceRequestPolicy(state,{url,resourceType}){
  try{const u=new URL(url);if(resourceType!=='Document'||u.protocol!=='https:'||!state.hosts.includes(u.hostname)||u.username||u.password||u.port)return false;return ++state.documents<=3}catch{return false}
 }
@@ -43,6 +116,7 @@ function publicCommonsUrl(value,host){try{const u=new URL(value);return u.protoc
 const publicCommonsImageUrl=value=>publicCommonsUrl(value,'upload.wikimedia.org')??publicCommonsUrl(value,'thumb.wikimedia.org');
 const creditedLicense=(license,author,url)=>license==='CC BY 4.0'&&typeof author==='string'&&author.trim().length>0&&url==='https://creativecommons.org/licenses/by/4.0/';
 export function validCommonsAsset(a){
+ if(a?.provider==='official-film-publicity')return a.generated===false&&/^[a-f0-9]{64}$/.test(a.sha256??'')&&a.id==='official-'+a.sha256&&typeof a.filmTitle==='string'&&a.filmTitle.length<=160&&Boolean(publicUrl(a.sourceUrl,[pressHost]))&&Boolean(publicUrl(a.downloadUrl,[pressCdn]))&&/^[a-f0-9]{64}$/.test(a.sourcePageSha256??'')&&a.rightsStatus==='PUBLICATION_PERMISSION_UNCONFIRMED'&&a.usageCheck?.scope==='private-author-review-only'&&['image/jpeg','image/png'].includes(a.mime)&&a.width>=600&&a.height>=400&&a.width<=20000&&a.height<=20000;
  return a?.provider==='wikimedia-commons'&&a.generated===false&&/^[a-f0-9]{64}$/.test(a.sha256??'')&&a.id==='commons-'+a.sha256&&(['CC0','Public domain'].includes(a.license)||creditedLicense(a.license,a.author,a.licenseUrl)&&a.attributionRequired===true&&typeof a.attribution==='string'&&a.attribution.includes(a.author)&&a.attribution.includes(a.licenseUrl))&&['image/jpeg','image/png'].includes(a.mime)&&a.width>=900&&a.height>=600&&a.width<=20000&&a.height<=20000&&Number.isFinite(Date.parse(a.fetchedAt))&&typeof a.author==='string'&&a.author.length<=1000&&typeof a.title==='string'&&a.title.length<=500&&Boolean(publicCommonsUrl(a.sourceUrl,'commons.wikimedia.org'))&&Boolean(publicCommonsImageUrl(a.downloadUrl));
 }
 /** Free source imagery, never image generation. CC0 / public domain by default;

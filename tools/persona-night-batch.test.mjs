@@ -8,6 +8,10 @@ import {fileURLToPath} from 'node:url';
 import * as batch from './persona-local-batch.mjs';
 const task=(id,status='READY',execution={type:'node-test',file:'tools/persona-evidence.test.mjs'})=>({id,status,dependsOn:[],priority:'P0',kind:'engineering',title:id,acceptance:'Actual local evidence, no creative approval',...(execution?{execution}:{})});
 const good={availableRamBytes:8*1024**3,systemDiskFreeBytes:3*1024**3,workingDiskFreeBytes:30*1024**3,loadedHeavyModels:0};
+test('a stopped-task continuation cannot broaden into a batch or omit its checkpoint',async()=>{
+ await assert.rejects(batch.runNightBatch({resumeStoppedTaskId:'ONE',maxTasks:2,resumeFrom:'/saved'}),/one checkpoint/);
+ await assert.rejects(batch.runNightBatch({resumeStoppedTaskId:'ONE',maxTasks:1}),/one checkpoint/);
+});
 test('night resource guard refuses full system disk and concurrent heavy models',()=>{
  assert.equal(typeof batch.nightResourceGuard,'function');
  assert.equal(batch.nightResourceGuard(good).status,'PASS');
