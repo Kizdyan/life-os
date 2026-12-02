@@ -170,12 +170,13 @@ async function seedOne(root,p){
    slides:p.slides.length,directory:folder};
  }catch(error){if(own)await rm(temp,{recursive:true,force:true}).catch(()=>{});throw error}
 }
-export async function seedCarousels(outputRoot=quickRenderRoot()){
+export async function seedCarousels(outputRoot=quickRenderRoot(),{only}={}){
  assertCarouselPlan();
+ if(only!==undefined&&!carouselPlan.projects.some(p=>p.id===only))throw Error('Unknown authored carousel');
  const root=resolve(outputRoot);
  await mkdir(root,{recursive:true});
  const jobs=[];
- for(const project of carouselPlan.projects)jobs.push(await seedOne(root,project));
+ for(const project of carouselPlan.projects.filter(p=>only===undefined||p.id===only))jobs.push(await seedOne(root,project));
  return {root,count:jobs.length,created:jobs.filter(j=>j.created).length,
   existing:jobs.filter(j=>!j.created).length,waiting:jobs.filter(j=>j.status==='WAITING_FOR_FOOTAGE').length,
   totalSlides:jobs.reduce((n,j)=>n+j.slides,0),jobs};

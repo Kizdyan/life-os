@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtemp,copyFile,readFile,rm,stat,mkdir} from 'node:fs/promises';
+import {mkdtemp,copyFile,readFile,rm,stat,mkdir,readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -159,4 +159,8 @@ test('3 real identical photos + 3 DISTINCT titles: every PNG contains own Gold l
   if(worker?.server?.listening)await new Promise(ok=>worker.server.close(ok));
   await rm(root,{recursive:true,force:true});
  }
+});
+
+test('scoped restoration recovers only canonical PHOTO-001 and never duplicates or overwrites it',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'photo001-restore-'));try{const first=await seedCarousels(root,{only:'PHOTO-001'});assert.equal(first.count,1);assert.equal(first.jobs[0].id,seededQuickId('PHOTO-001'));assert.equal(first.jobs[0].status,'WAITING_FOR_FOOTAGE');const path=join(first.jobs[0].directory,'quick-state.json'),before=await readFile(path);const second=await seedCarousels(root,{only:'PHOTO-001'});assert.equal(second.created,0);assert.equal(second.existing,1);assert.deepEqual(await readFile(path),before);assert.equal((await readdir(root)).length,1);await assert.rejects(seedCarousels(root,{only:'../private'}),/Unknown authored/)}finally{await rm(root,{recursive:true,force:true})}
 });
