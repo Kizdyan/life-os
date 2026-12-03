@@ -45,7 +45,9 @@ export async function prepareProductionHandoff(raw:unknown){
   const id=(p.slides as Record<string,unknown>[])[i].assetId;if(typeof id!=='string')continue;
   if(!id.startsWith('commons-')&&!id.startsWith('official-')){slide.background=productionBackground(post.id,id);continue}
   const a=handoff.draft.imageAssets?.find(v=>v.id===id);if(!a)throw Error('Отсутствует источник фотографии');
-  const bg=sourcePhotoBackground(post.id,a),existing=await readEditorialImageByRef(bg.generatedRef!);
+  const bg=sourcePhotoBackground(post.id,a),adjustments=(p.slides as Record<string,unknown>[])[i].renderAdjustments as {fit?:string;photoTreatment?:string}|undefined;
+  if(adjustments){if(Object.keys(adjustments).some(k=>!['fit','photoTreatment'].includes(k))||(adjustments.fit!==undefined&&adjustments.fit!=='cover')||(adjustments.photoTreatment!==undefined&&adjustments.photoTreatment!=='cream-muted-v1'))throw Error('Непроверенные параметры обработки фотографии');if(adjustments.fit)bg.fit='cover';if(adjustments.photoTreatment)bg.photoTreatment='cream-muted-v1'}
+  const existing=await readEditorialImageByRef(bg.generatedRef!);
   let blob=existing?.blob;
   if(!blob){
    const health=await fetch(personaWorkerUrl+'/health',{signal:AbortSignal.timeout(5000)});if(!health.ok)throw Error('Worker недоступен');const h=await health.json();if(typeof h.token!=='string')throw Error('Worker не подтвердил доступ');

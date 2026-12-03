@@ -11,6 +11,18 @@ import {FOLDERS} from './persona-yandex-library.mjs';
 import {pickVision} from './persona-yandex-start.mjs';
 import {tokenize} from './persona-local-library.mjs';
 const VERSION='frame-art-direction-v1',DIMENSIONS=['typography','composition','lighting','color','framing','graphics'];
+export const CAPTION_MAX=4500;
+export function validateArticleConsistency(draft,review={},sources=[]){
+ const problems=[],caption=draft.caption??'',copy=[caption,...(draft.slides??[]).flatMap(s=>[s.headline,s.body])].join('\n');
+ if(caption.length<1200||caption.length>CAPTION_MAX||caption.split(/\n\s*\n/u).filter(Boolean).length<4)problems.push('CAPTION_ARTICLE_INCOMPLETE');
+ if(!Array.isArray(review.entities)||!review.entities.length)problems.push('ENTITY_REVIEW_MISSING');
+ const paragraphs=sources.flatMap(s=>String(s.content??'').split(/\n+/).filter(Boolean));
+ for(const e of review.entities??[]){
+  if(typeof e.canonical!=='string'||!e.canonical.trim()||typeof e.sourceName!=='string'||!Number.isInteger(e.sourceParagraph)||!paragraphs[e.sourceParagraph]?.includes(e.sourceName)||!Array.isArray(e.variants)||!copy.includes(e.canonical))problems.push('ENTITY_SOURCE_UNVERIFIED');
+  if((e.variants??[]).some(v=>typeof v==='string'&&v!==e.canonical&&copy.includes(v)))problems.push('ENTITY_NAME_CONFLICT');
+ }
+ return {problems:[...new Set(problems)],entities:review.entities??[],authorApproved:false};
+}
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const validHash=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const bounded=(s,n)=>typeof s==='string'&&s.trim().length>0&&s.length<=n;
@@ -140,7 +152,7 @@ export function localDraftProblems(value,target,context={}){
  if(target==='director-brief')return ['idea','script','dialogue','references','lighting','camera','shooting','editing','audio','subtitles'].filter(k=>!bounded(value?.draft?.[k],5000)).map(k=>'DIRECTOR_'+k.toUpperCase()+'_MISSING');
  if(target!=='carousel')return [];
  const p=value?.draft,problems=[];if(!p||typeof p!=='object')return ['DRAFT_MISSING'];
- for(const [key,max,code] of [['title',160,'TITLE_MISSING'],['angle',500,'ANGLE_MISSING'],['caption',4500,'CAPTION_MISSING'],['musicProposal',1200,'MUSIC_PROPOSAL_MISSING']])if(!bounded(p[key],max))problems.push(code);
+ for(const [key,max,code] of [['title',160,'TITLE_MISSING'],['angle',500,'ANGLE_MISSING'],['caption',CAPTION_MAX,'CAPTION_MISSING'],['musicProposal',1200,'MUSIC_PROPOSAL_MISSING']])if(!bounded(p[key],max))problems.push(code);
  if(typeof p.caption==='string'&&/SOURCE_PASS|CONTENT_PASS|VISUAL_PASS|NEEDS_RECHECK|num_predict|provenance/i.test(p.caption))problems.push('PUBLIC_CAPTION_HAS_TECHNICAL_MARKERS');
  if(!Array.isArray(p.slides)||p.slides.length!==5)return [...problems,'FIVE_SLIDES_REQUIRED'];
  const texts=p.slides.map(s=>[s.headline,s.body].filter(Boolean).join('\n\n'));
@@ -193,7 +205,7 @@ export function localCarouselSchema(context){
  const text=max=>({type:'string',minLength:1,maxLength:max}),urls=(context.sources??[]).map(s=>s.url),assets=(context.visualAssets??[]).map(a=>a.id);
  // Transport ceilings are wider than editorial limits. The content validator, not
  // token masking at character 120, requests a shorter complete sentence.
- const draft={type:'object',additionalProperties:false,properties:{title:text(240),angle:text(700),caption:text(1200),musicProposal:text(1000),slides:{type:'array',minItems:5,maxItems:5,items:{type:'object',additionalProperties:false,properties:{headline:text(200),body:{type:'string',maxLength:400},sourceUrls:{type:'array',minItems:1,maxItems:4,items:urls.length?{type:'string',enum:urls}:{type:'string'}},assetId:assets.length?{type:'string',enum:assets}:{type:'string'},interpretation:{type:'boolean'}},required:['headline','body','sourceUrls','assetId','interpretation']}}},required:['title','angle','caption','musicProposal','slides']};
+ const draft={type:'object',additionalProperties:false,properties:{title:text(240),angle:text(700),caption:text(CAPTION_MAX),musicProposal:text(1000),slides:{type:'array',minItems:5,maxItems:5,items:{type:'object',additionalProperties:false,properties:{headline:text(200),body:{type:'string',maxLength:400},sourceUrls:{type:'array',minItems:1,maxItems:4,items:urls.length?{type:'string',enum:urls}:{type:'string'}},assetId:assets.length?{type:'string',enum:assets}:{type:'string'},interpretation:{type:'boolean'}},required:['headline','body','sourceUrls','assetId','interpretation']}}},required:['title','angle','caption','musicProposal','slides']};
  const fragmentCap=Math.max(1,Math.floor(120/Math.max(1,(context.sources??[]).length)));
  const sourceFragments=(context.sources??[]).flatMap(s=>{const words=String(s.content??'').replace(/\s+/g,' ').trim().split(' '),last=Math.max(0,words.length-4),count=Math.min(fragmentCap,Math.max(1,Math.ceil(words.length/4)));return Array.from({length:count},(_,i)=>words.slice(count===1?0:Math.floor(i*last/(count-1)),(count===1?0:Math.floor(i*last/(count-1)))+4).join(' '))}).filter(q=>q.length>0&&q.length<=100);
  const quoteOptions=[...new Set(sourceFragments)].slice(0,120);

@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {personaWorkerUrl} from './personaWorkerUrl';
 type CountStatus={status:string;total?:number|null;scored?:number|null;selected?:number|null;indexed?:number|null;legacyReportedCount?:number|null;legacyResult?:string|null};
-type LocalTask={id:string;title:string;executor:string;status:string;stage:string;startedAt:string|null;durationMs:number|null;lastActivityAt:string|null;activityKind:string|null;heartbeatFresh:boolean|null;completedSteps:string[];reason:string|null;etaAt:string|null;progressPercent:number|null;deadlineAt:string|null};
+type LocalTask={computationStatus?:string|null;materialStatus?:string|null;authorApproval?:string|null;id:string;title:string;executor:string;status:string;stage:string;startedAt:string|null;durationMs:number|null;lastActivityAt:string|null;activityKind:string|null;heartbeatFresh:boolean|null;completedSteps:string[];reason:string|null;etaAt:string|null;progressPercent:number|null;deadlineAt:string|null};
 type Runtime={version:1;checkedAt?:string;cache:string;personal:CountStatus;references:CountStatus;photos:CountStatus;frameIndex:CountStatus;videoIndex:CountStatus;backgroundEnabled:boolean;background:string;tasks?:{status:string;items:LocalTask[]};components:{components:{ffmpeg:boolean;whisper:boolean;ollama:boolean}}};
 const labels:Record<string,string>={CONFIGURED:'Настроена',NOT_CONFIGURED:'Не настроена',INDEXED:'Индекс сохранён',PRESENT:'Отчёт есть',MISSING:'Нет данных',INVALID:'Некорректный отчёт',UNKNOWN:'Не проверено',SCORES_AVAILABLE:'Оценки доступны',UNSUPPORTED_CHECKPOINT:'Нужна совместимость формата',NO_SCORES:'Нет оценок',RECENT_HEARTBEAT:'Недавний сигнал активности',STALE_HEARTBEAT:'Нет свежего сигнала активности',REPORT_AVAILABLE:'Отчёт сохранён',DISABLED:'Отключён',IDLE:'Ожидание',RUNNING:'Выполняется',WAITING_FOR_PHOTOS:'Ожидание фотоанализа',ERROR:'Ошибка'};
 const label=(s:string)=>labels[s]??'Неизвестное состояние';
@@ -47,6 +47,9 @@ export default function PersonaRuntimeStatus(){
      <h5>{task.title}</h5>
      <p><strong>{taskLabels[task.status]??'Состояние не подтверждено'}</strong> · {task.executor}</p>
      <dl>
+      {task.computationStatus&&<><dt>Вычисления</dt><dd>{task.computationStatus==='COMPLETED'?'Завершены':task.computationStatus}</dd></>}
+      {task.materialStatus&&<><dt>Готовность материала</dt><dd>{task.materialStatus==='NEEDS_REVISION'?'Требуется доработка':task.materialStatus==='AWAITING_AUTHOR'?'Ожидает автора':task.materialStatus}</dd></>}
+      {task.authorApproval&&<><dt>Авторское утверждение</dt><dd>{task.authorApproval==='PENDING'?'Не получено':task.authorApproval}</dd></>}
       <dt>Текущий этап</dt><dd>{task.stage}</dd>
       <dt>Начало</dt><dd>{time(task.startedAt)}</dd>
       <dt>Продолжительность</dt><dd>{duration(task.durationMs)}</dd>

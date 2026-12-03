@@ -25,6 +25,7 @@ try{
  const page=await browser.newPage({viewport:{width:1440,height:900}});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(origin+'/#persona',{waitUntil:'domcontentloaded'});
+ await page.getByText('Дополнительные инструменты · референсы и быстрый монтаж',{exact:true}).click();
  const block=page.getByTestId('persona-quick-auto-render');
  await block.waitFor({timeout:25000});
  const cards=block.locator('article[data-quick-status="waiting_for_footage"]');
@@ -45,6 +46,7 @@ try{
   fullPage:true,animations:'disabled'});
  const phone=await browser.newPage({viewport:{width:390,height:844}});
  await phone.goto(origin+'/#persona',{waitUntil:'domcontentloaded'});
+ await phone.getByText('Дополнительные инструменты · референсы и быстрый монтаж',{exact:true}).click();
  const mobile=phone.getByTestId('persona-quick-auto-render');
  await mobile.locator('article[data-quick-status="waiting_for_footage"]').first().waitFor({timeout:25000});
  assert.equal(await mobile.locator('article[data-quick-status="waiting_for_footage"]').count(),10);

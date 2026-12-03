@@ -114,7 +114,7 @@ try{
   const shootPage=await shootContext.newPage();
   shootPage.on('pageerror',error=>summary.errors.push('shoot-first: '+error.message));
   await shootPage.goto(baseUrl+'/#persona',{waitUntil:'domcontentloaded',timeout:45000});
-  await shootPage.locator('details.personaCreativeAdvanced > summary').first().click();
+  await shootPage.getByText('Advanced (Для разработчика) · другие инструменты и архив',{exact:true}).click();
   await shootPage.getByRole('button',{name:/Актёр \+ композитор/}).click();
   const board=shootPage.getByRole('region',{name:'Снять ролик сейчас'});
   await board.waitFor({state:'visible',timeout:15000});
@@ -177,7 +177,7 @@ try{
    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(response)});
   });
   await aiPage.goto(baseUrl+'/#persona',{waitUntil:'domcontentloaded',timeout:45000});
-  await aiPage.getByRole('button',{name:/Новый Reels/}).click();
+  await aiPage.getByRole('button',{name:'+ Видео',exact:true}).click();
   // A new Reel starts at Idea: explicitly open the Shoot stage for this browser test.
   await aiPage.getByRole('navigation',{name:'Пять этапов создания Reels'})
    .getByRole('button',{name:/Съёмка/}).click();
@@ -198,7 +198,7 @@ try{
  page=await context.newPage();
  page.on('pageerror',error=>summary.errors.push(error.stack||error.message));
  await page.goto(baseUrl+'/#persona',{waitUntil:'domcontentloaded',timeout:45000});
- await page.getByRole('button',{name:/Новый Reels/}).click();
+ await page.getByRole('button',{name:'+ Видео',exact:true}).click();
  const comparison=await openComparison(page);
  assert.equal(await comparison.count(),1,'Comparison Studio should not be duplicated in DOM');
  step('Created a Reels project and opened a single Comparison Studio panel');

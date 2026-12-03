@@ -1,6 +1,6 @@
 import type {EditorialSlide} from './personaEditorialModel';
 import {wrapEditorialText} from './personaEditorialTypography';
-export const CREAM_EDITORIAL_VERSION='cream-editorial-render-v3-number-units';
+export const CREAM_EDITORIAL_VERSION='cream-editorial-render-v4-photo-treatment';
 /** Source-space crop, retaining the asset's recorded subject instead of its empty text area. */
 export function creamPhotoCrop(width:number,height:number,targetWidth:number,targetHeight:number,focus={x:.5,y:.5}){
  if([width,height,targetWidth,targetHeight].some(n=>!Number.isFinite(n)||n<=0)||[focus.x,focus.y].some(n=>!Number.isFinite(n)||n<0||n>1))throw Error('Invalid photographic crop');
@@ -45,11 +45,12 @@ export async function renderCreamEditorial(slide:EditorialSlide,index:number,blo
  draw(headline,76,titleY);
  // Approved examples use inset photographic windows, not full-bleed bands.
  const imageX=index===0?40:64,imageW=1080-imageX*2,image=await createImageBitmap(blob);
+ c.save();if(slide.background?.photoTreatment==='cream-muted-v1')c.filter='saturate(0.6) sepia(0.12) contrast(0.96)';
  try{if(slide.background?.fit==='contain'){
   // Publicity posters retain their whole composition and credits inside the same paper window.
   const scale=Math.min(imageW/image.width,imageH/image.height),width=image.width*scale,height=image.height*scale;
   c.drawImage(image,imageX+(imageW-width)/2,imageY+(imageH-height)/2,width,height);
- }else{const crop=creamPhotoCrop(image.width,image.height,imageW,imageH,slide.background?.focalPoint);c.drawImage(image,crop.x,crop.y,crop.width,crop.height,imageX,imageY,imageW,imageH)}}finally{image.close()}
+ }else{const crop=creamPhotoCrop(image.width,image.height,imageW,imageH,slide.background?.focalPoint);c.drawImage(image,crop.x,crop.y,crop.width,crop.height,imageX,imageY,imageW,imageH)}}finally{c.restore();image.close()}
  if(body.lines.length){
   if(panel){c.fillStyle='#29231D';c.fillRect(0,imageEnd,1080,1350-imageEnd);c.fillStyle='#F2E9DC';draw(body,76,imageEnd+50)}
   else{c.fillStyle=ink;c.globalAlpha=.5;c.fillRect(76,imageEnd+40,144,1.5);c.globalAlpha=1;draw(body,76,imageEnd+76)}

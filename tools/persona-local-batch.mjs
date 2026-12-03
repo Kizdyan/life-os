@@ -49,7 +49,7 @@ export async function recoverNightTasks({input}){
 export async function saveNight(path,value,{renameFile=rename,sleep=ms=>new Promise(r=>setTimeout(r,ms))}={}){
  const temp=path+'.'+randomUUID()+'.tmp';try{await writeFile(temp,JSON.stringify(value,null,2)+'\n',{flag:'wx'});for(let attempt=0;;attempt++){try{await renameFile(temp,path);break}catch(error){if(!['EPERM','EACCES','EBUSY'].includes(error.code)||attempt>=5)throw error;await sleep([20,50,100,250,500][attempt])}}}finally{await unlink(temp).catch(()=>{})}
 }
-export async function runNightBatch({input,output,maxTasks=50,maxDurationMs=12*3600000,resourceProbe=probeNightResources,resumeFrom,waitForSlotMs=0,feedbackFile,resumeStoppedTaskId}={}){
+export async function runNightBatch({input,output,maxTasks=50,maxDurationMs=12*3600000,resourceProbe=probeNightResources,resumeFrom,correctionOnly=false,waitForSlotMs=0,feedbackFile,resumeStoppedTaskId}={}){
  if(!Number.isInteger(waitForSlotMs)||waitForSlotMs<0||waitForSlotMs>14400000)throw Error('Invalid bounded production-slot wait');
  if(resumeStoppedTaskId&&(!resumeFrom||maxTasks!==1||!/^[-A-Za-z0-9_]{1,80}$/.test(resumeStoppedTaskId)))throw Error('Stopped continuation requires one checkpoint and one named task');
  if(resumeFrom&&maxTasks!==1)throw Error('Checkpoint resume requires exactly one task');
@@ -86,10 +86,10 @@ export async function runNightBatch({input,output,maxTasks=50,maxDurationMs=12*3
    if(attempts>=2&&!resumeFrom){await updateBoard({input:boardPath,id:task.id,to:'BLOCKED',expectedRevision:revision,note:'Two-attempt ceiling reached; explicit inspection required'});continue}
    if(task.status==='QUEUED')revision=(await updateBoard({input:boardPath,id:task.id,to:'READY',expectedRevision:revision})).revision;
    const taskOutput=join(out,runId+'-'+task.id);state.active={taskId:task.id,directory:taskOutput};await snapshot();
-   const result=await executeLocalTest({input:boardPath,id:task.id,output:taskOutput,expectedRevision:revision,timeoutMs:Math.min(task.execution?.type==='local-draft'?3600000:task.execution?.type==='reference-index'?1800000:task.execution?.type==='hermes-checked'?900000:120000,Math.max(1000,maxDurationMs-(Date.now()-start)))});
-   state.executed++;state.results.push({id:task.id,status:result.status});await snapshot();
+   const result=await executeLocalTest({input:boardPath,id:task.id,output:taskOutput,expectedRevision:revision,correctionOnly,...(correctionOnly?{resumeCheckpoint:resumeFrom}:{}),timeoutMs:Math.min(task.execution?.type==='local-draft'?3600000:task.execution?.type==='reference-index'?1800000:task.execution?.type==='hermes-checked'?900000:120000,Math.max(1000,maxDurationMs-(Date.now()-start)))});
+   state.executed++;state.results.push({id:task.id,status:result.status,materialStatus:result.visualStatus??result.contentStatus??null});await snapshot();
   }
-  if(state.status==='RUNNING')state.status='FINISHED';state.elapsedMs=Date.now()-start;await snapshot();
+  if(state.status==='RUNNING')state.status='FINISHED';state.computationStatus='COMPLETED';state.materialStatus=state.results.some(r=>r.materialStatus==='NEEDS_REVISION'||r.materialStatus==='VISUAL_REVISION_REQUIRED')?'NEEDS_REVISION':state.results.some(r=>r.materialStatus)?'AWAITING_AUTHOR':'NOT_APPLICABLE';state.authorApproval='PENDING';state.elapsedMs=Date.now()-start;await snapshot();
   await writeFile(join(out,'morning-'+runId+'.md'),'# Local night run\n\n'+state.status+'\n\n'+state.results.map(r=>'- '+r.id+': '+r.status).join('\n')+'\n\nTechnical execution only. No author approval or publication.\n',{flag:'wx'});
   return state;
  }catch(error){
@@ -187,7 +187,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
  else {
  if(date){try{if(!args.includes('--night'))throw Error('--carousel-date requires --night');const job=await prepareAutonomousCarouselJob({directory:output,publicationDate:date});input=job.input;output=job.output;process.env.PERSONA_NIGHT_CONTEXT_DIR=job.contextRoot;if(args.includes('--prepare-only')){console.log(JSON.stringify({status:'PREPARED',...job}));process.exit(0)}}catch(e){console.error(e.message);process.exit(2)}}
  if(!input||!output){console.error('Usage: node tools/persona-local-batch.mjs --input BOARD --output NEW_DIRECTORY [--max-tasks 10]');process.exitCode=2}
- else (args.includes('--night')?runNightBatch:runBatch)({input,output,maxTasks:limit===undefined?(date?1:10):Number(limit),...(args.includes('--night')?{resumeFrom:flag('--resume-from'),resumeStoppedTaskId:flag('--resume-stopped-task'),feedbackFile:flag('--editorial-feedback'),waitForSlotMs:args.includes('--wait-for-slot')?14400000:0}:{})})
+ else (args.includes('--night')?runNightBatch:runBatch)({input,output,maxTasks:limit===undefined?(date?1:10):Number(limit),...(args.includes('--night')?{resumeFrom:flag('--resume-from'),correctionOnly:args.includes('--correction-only'),resumeStoppedTaskId:flag('--resume-stopped-task'),feedbackFile:flag('--editorial-feedback'),waitForSlotMs:args.includes('--wait-for-slot')?14400000:0}:{})})
   .then(x=>{console.log(JSON.stringify(x));if(!['COMPLETED_WITHIN_LIMIT','FINISHED','STOPPED'].includes(x.status))process.exitCode=1})
   .catch(e=>{console.error(e.message);process.exitCode=1});
  }

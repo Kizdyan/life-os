@@ -1,0 +1,40 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {planVisualCorrections,evaluateVisualCorrections} from './persona-carousel-visual-review.mjs';
+import {CAPTION_MAX,validateArticleConsistency} from './persona-reference-intelligence.mjs';
+import {loadProductionCreativeMemory} from './persona-carousel-research.mjs';
+import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';import {join} from 'node:path';
+const opinion={scores:{readability:4,hierarchy:4,composition:2,brandCoherence:2,imageRelevance:2},issues:[
+ {dimension:'composition',severity:'major',observation:'Постер слишком мал',change:'Увеличить изображение'},
+ {dimension:'brandCoherence',severity:'major',observation:'Слишком насыщенный цвет',change:'Снизить насыщенность'},
+ {dimension:'imageRelevance',severity:'major',observation:'Не тот предмет',change:'Заменить изображение'}]};
+test('mixed visual defects retain individual actionable identities',()=>{
+ const p=planVisualCorrections([opinion]);assert.equal(p.issues.length,3);
+ assert.deepEqual(p.issues.map(x=>x.action),['crop','color-grade','image-search']);
+ assert.equal(new Set(p.issues.map(x=>x.id)).size,3);
+});
+test('unrelated copy edits cannot close any visual defect',()=>{
+ const plan=planVisualCorrections([opinion]),before={slides:[{headline:'До',assetId:'a'}]},after={slides:[{headline:'После',assetId:'a'}]};
+ const r=evaluateVisualCorrections(plan,before,after,[opinion]);assert.equal(r.status,'NEEDS_REVISION');assert.ok(r.issues.every(i=>i.status==='UNRESOLVED'));
+});
+test('changed asset without post-render acceptance remains unresolved',()=>{
+ const plan=planVisualCorrections([opinion]);const r=evaluateVisualCorrections(plan,{slides:[{assetId:'a'}]},{slides:[{assetId:'b'}]},[opinion]);assert.equal(r.status,'NEEDS_REVISION');
+});
+test('only corresponding applied actions AND a fresh clean visual opinion close defects',()=>{
+ const p=planVisualCorrections([opinion]);
+ const r=evaluateVisualCorrections(p,{slides:[{assetId:'a'}]},{slides:[{assetId:'b',renderAdjustments:{fit:'cover',photoTreatment:'cream-muted-v1'}}]},[{scores:{readability:5,hierarchy:5,composition:5,brandCoherence:5,imageRelevance:5},issues:[]}]);
+ assert.equal(r.status,'AWAITING_AUTHOR');assert.ok(r.issues.every(i=>i.status==='RESOLVED'));assert.equal(r.approved,false);
+});
+test('production memory reads existing author rules with source hashes, excluding local-only comments',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'persona-author-memory-'));
+ try{const file=join(dir,'feedback.json');await writeFile(file,JSON.stringify([{id:'author-rule',scope:'brand',comment:'Подпись — самостоятельная мини-статья.'},{id:'local-note',comment:'Only this slide'}]));
+ const r=await loadProductionCreativeMemory({PERSONA_CREATIVE_FEEDBACK_FILE:file});assert.deepEqual(r.entries.map(e=>e.id),['author-rule']);assert.match(r.sha256,/^[a-f0-9]{64}$/);assert.match(r.sources[0].sha256,/^[a-f0-9]{64}$/);
+ }finally{await rm(dir,{recursive:true,force:true})}
+});
+test('caption contract is shared and catches inconsistent source-bound entity names',()=>{
+ assert.equal(CAPTION_MAX,4500);
+ const r=validateArticleConsistency({caption:'Трэйси Кук.\n\nТрисси Кук.',slides:[]},{entities:[{canonical:'Трисси Кук',variants:['Трэйси Кук'],sourceName:'Tricia Cooke',sourceParagraph:0}]},[{content:'Tricia Cooke'}]);
+ assert.ok(r.problems.includes('ENTITY_NAME_CONFLICT'));
+ assert.ok(r.problems.includes('CAPTION_ARTICLE_INCOMPLETE'));
+});

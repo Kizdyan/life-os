@@ -29,6 +29,30 @@ export function validateVisualOpinion(raw){
 export function imageOnlyCorrectionIndices(opinions){
  const indices=[];for(const [i,opinion] of opinions.entries()){const major=(opinion.issues??[]).filter(issue=>issue.severity==='major'),low=Object.entries(opinion.scores??{}).filter(([,score])=>score<=2);if(major.some(issue=>issue.dimension!=='imageRelevance')||low.some(([key])=>key!=='imageRelevance'))return null;if(major.length||low.length)indices.push(i)}return indices.length?indices:null;
 }
+/** Issue identities survive prose changes; each action must change its own target. */
+export function planVisualCorrections(opinions){
+ const issues=[];
+ for(const [index,o] of opinions.entries())for(const issue of o.issues??[]){
+  const words=(issue.observation+' '+issue.change).toLowerCase();let action='text-edit';
+  if(issue.dimension==='imageRelevance'||/замен.{0,30}(?:постер|фото|кадр|изображ)/u.test(words))action='image-search';
+  else if(/насыщ|сепи|цвет|тональ|температур/u.test(words))action='color-grade';
+  else if(issue.dimension==='composition')action='crop';
+  const target=action==='text-edit'?(/заголов/u.test(words)?'headline':'body'):action==='image-search'?'assetId':'renderAdjustments';
+  const id=createHash('sha256').update(JSON.stringify([index,issue.dimension,issue.observation,issue.change])).digest('hex').slice(0,20);
+  issues.push({id,index,...issue,action,target});
+ }
+ return {version:1,issues,approved:false,published:false};
+}
+export function evaluateVisualCorrections(plan,before,after,opinions){
+ const issues=plan.issues.map(issue=>{
+  const a=before.slides[issue.index],b=after.slides[issue.index],action=issue.action;
+  let applied=action==='text-edit'?a?.[issue.target]!==b?.[issue.target]:action==='image-search'?a?.assetId!==b?.assetId:action==='color-grade'?a?.renderAdjustments?.photoTreatment!==b?.renderAdjustments?.photoTreatment:a?.renderAdjustments?.fit!==b?.renderAdjustments?.fit;
+  const residual=opinions[issue.index];
+  const stillPresent=!residual||(residual.issues??[]).some(i=>i.dimension===issue.dimension&&i.severity==='major')||(residual.scores?.[issue.dimension]??0)<=2;
+  return {...issue,status:applied&&!stillPresent?'RESOLVED':'UNRESOLVED',actionApplied:applied,postRenderAccepted:!stillPresent};
+ });
+ return {version:1,status:issues.some(i=>i.severity==='major'&&i.status!=='RESOLVED')?'NEEDS_REVISION':'AWAITING_AUTHOR',issues,approved:false,published:false};
+}
 export function assertImageOnlyCorrection(report,parent,opinions){
  if(!imageOnlyCorrectionIndices(opinions))return;
  const copy=value=>({...value.draft,slides:value.draft.slides.map(({assetId,...slide})=>slide)});

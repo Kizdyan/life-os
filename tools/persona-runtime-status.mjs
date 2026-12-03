@@ -52,6 +52,7 @@ export async function inspectRuntimeTasks({sources=[],now=Date.now(),processAliv
      else if(wrapperStart!==null&&batchStart!==null&&taskTime(continuation?.executionStartedAt,now)!==null&&Math.abs(batchStart-Date.parse(continuation.executionStartedAt))<10000){raw={...raw,startedAt:continuation.startedAt,finishedAt:raw.finishedAt??continuation.finishedAt};delete raw.elapsedMs;}
     }
    }
+   task.computationStatus=raw.computationStatus??null;task.materialStatus=raw.materialStatus??null;task.authorApproval=raw.authorApproval??null;
    const start=taskTime(raw.startedAt,now),heartbeat=taskTime(raw.heartbeatAt,now),finish=taskTime(raw.finishedAt,now);
    const activity=finish??heartbeat??taskTime(raw.updatedAt,now)??(Number.isFinite(mtime)&&mtime<=now+5000?mtime:null);
    let status=raw.paused===true?'PAUSED':String(raw.status??'UNKNOWN').toUpperCase(),owner=Number.isSafeInteger(raw.pid)?raw.pid:null;

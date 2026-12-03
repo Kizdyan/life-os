@@ -14,7 +14,7 @@ import {updateBoard} from './persona-task-journal.mjs';
 import {indexReferences,referenceProviderOptions,generateLocalDraft,withLocalInferenceSlot,probeReferenceHeadroom} from './persona-reference-intelligence.mjs';
 import {lockProductionSchedule} from './persona_orchestrator.mjs';
 import {unlink} from 'node:fs/promises';
-import {imageOnlyCorrectionIndices} from './persona-carousel-visual-review.mjs';
+import {imageOnlyCorrectionIndices,planVisualCorrections,evaluateVisualCorrections} from './persona-carousel-visual-review.mjs';
 import {generateAutonomousLocalCarousel} from './persona-carousel-research.mjs';
 import {boundedLocalRequest} from './persona-reference-intelligence.mjs';
 
@@ -104,21 +104,22 @@ async function exportExistingPersonaCanvas(directory,env){
 
 }
 /** One bounded feedback turn through the existing editor/renderer; never approves art. */
-export async function finishAutonomousCarouselExport({directory,publicationDate,taskId,env=process.env,exporter=exportExistingPersonaCanvas,produce=generateAutonomousLocalCarousel}){
- let active=directory,final;
+export async function finishAutonomousCarouselExport({directory,publicationDate,taskId,env=process.env,exporter=exportExistingPersonaCanvas,produce=generateAutonomousLocalCarousel,resumeReview=false,resultDirectory=directory}){
+ let active=directory,final,plan,parentDraft;
  for(let round=0;round<2;round++){
-  await exporter(active,env);
+  if(!(resumeReview&&round===0))await exporter(active,env);
   const summary=JSON.parse(await readFile(join(active,'export/visual-review-summary.json'),'utf8'));
   if(summary.slidesReviewed!==5||!['AUTHOR_REVIEW_REQUIRED','NEEDS_REVISION'].includes(summary.status)||summary.approved!==false||summary.published!==false)throw Error('Incomplete rendered-slide review; retain checkpoint');
-  final={status:summary.status,productionExport:join(active,'export'),producerDirectory:active,correctionAttempts:round,approved:false,published:false};
+  final={status:summary.status,computationStatus:'COMPLETED',materialStatus:summary.status==='NEEDS_REVISION'?'NEEDS_REVISION':'AWAITING_AUTHOR',authorApproval:'PENDING',productionExport:join(active,'export'),producerDirectory:active,correctionAttempts:round,approved:false,published:false};
+  if(plan&&round===1){const after=JSON.parse(await readFile(join(active,'draft.json'),'utf8')).value.draft,renderedAfter=JSON.parse(await readFile(join(active,'export/draft.json'),'utf8').catch(error=>{if(error.code!=='ENOENT')throw error;return '{"slides":[]}'}));after.slides=after.slides.map((s,i)=>({...s,renderAdjustments:{...s.renderAdjustments,fit:renderedAfter.slides[i]?.background?.fit??'cover',photoTreatment:renderedAfter.slides[i]?.background?.photoTreatment}}));const opinions=await Promise.all(Array.from({length:5},(_,i)=>readFile(join(active,'export/visual-review-'+(i+1)+'.json'),'utf8').then(JSON.parse)));const proof=evaluateVisualCorrections(plan,parentDraft,after,opinions);await writeFile(join(active,'correction-evidence.json'),JSON.stringify({...proof,beforeDirectory:directory,afterDirectory:active},null,2),{flag:'wx'});if(proof.status==='NEEDS_REVISION'){final.status='NEEDS_REVISION';final.materialStatus='NEEDS_REVISION'}}
   if(summary.status==='AUTHOR_REVIEW_REQUIRED'||round===1)break;
   const remarks=[],opinions=[];
   for(let i=1;i<=5;i++){const opinion=JSON.parse(await readFile(join(active,'export/visual-review-'+i+'.json'),'utf8'));opinions.push(opinion);for(const issue of opinion.issues??[])if(issue.severity==='major')remarks.push(('Слайд '+i+': '+issue.observation+' '+issue.change).slice(0,600));if(Object.values(opinion.scores??{}).some(v=>v<=2)&&!(opinion.issues??[]).some(v=>v.severity==='major'))remarks.push('Слайд '+i+': критик оценил визуальное соответствие не выше 2/5. Проверь изображение и его смысл по каталогу.')}
-  const assetIndices=imageOnlyCorrectionIndices(opinions),visualOnly=assetIndices!==null;
+  plan=planVisualCorrections(opinions);const assetIndices=imageOnlyCorrectionIndices(opinions),visualOnly=assetIndices!==null;
 
   if(!remarks.length)throw Error('Visual revision has no actionable evidence');
-  const source=active,raw=await readFile(join(source,'draft.json'),'utf8'),feedbackFile=join(source,'visual-editorial-feedback.json');
-  await writeFile(feedbackFile,JSON.stringify({producerSha256:createHash('sha256').update(raw).digest('hex'),publicationDate,remarks:remarks.slice(0,8).map(r=>r.slice(0,300)),...(visualOnly?{scope:'visual-assets',assetIndices:[...new Set(assetIndices)]}:{})},null,2),{flag:'wx'});
+  const source=active,raw=await readFile(join(source,'draft.json'),'utf8'),feedbackFile=join(resultDirectory,'action-bound-feedback.json');parentDraft=JSON.parse(raw).value.draft;const renderedBefore=JSON.parse(await readFile(join(source,'export/draft.json'),'utf8').catch(error=>{if(error.code!=='ENOENT')throw error;return '{"slides":[]}'}));parentDraft.slides=parentDraft.slides.map((s,i)=>({...s,renderAdjustments:{...s.renderAdjustments,fit:renderedBefore.slides[i]?.background?.fit??'cover',photoTreatment:renderedBefore.slides[i]?.background?.photoTreatment}}));
+  await writeFile(feedbackFile,JSON.stringify({producerSha256:createHash('sha256').update(raw).digest('hex'),publicationDate,scope:'production-correction',plan,...(env.PERSONA_AUTHOR_WORK_TITLE?{authorWorkTitle:env.PERSONA_AUTHOR_WORK_TITLE}:{}),remarks:plan.issues.map(i=>'Слайд '+(i.index+1)+': '+i.observation+' '+i.change)},null,2),{flag:'wx'});
   active=join(dirname(directory),randomUUID()+'-CAROUSEL-CORRECTION');await mkdir(active);
   const report=await produce({publicationDate,env:{...env,PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR:source,PERSONA_EDITORIAL_FEEDBACK_FILE:feedbackFile},onEvidence:async(name,value)=>writeFile(join(active,name+'.json'),JSON.stringify(value,null,2),{flag:'wx'})});
   if(report.readiness?.content==='BLOCKED')throw Error('Editorial correction remains content-blocked; checkpoint retained');
@@ -126,10 +127,10 @@ export async function finishAutonomousCarouselExport({directory,publicationDate,
   await writeFile(join(active,'draft.json'),text,{flag:'wx'});
   await writeFile(join(active,'producer-receipt.json'),JSON.stringify({kind:'LOCAL_UNCONFIRMED_DRAFT',status:'READY_FOR_RENDER',technicalStatus:'WRITER_COMPLETED',approved:false,published:false,taskId,stdout:JSON.stringify(report),artifacts:[{path:'draft.json',sha256:createHash('sha256').update(text).digest('hex')}],qualityApproved:false},null,2),{flag:'wx'});
  }
- if(active!==directory){const receipt=JSON.parse(await readFile(join(active,'producer-receipt.json'),'utf8'));await writeFile(join(active,'execution.json'),JSON.stringify({...receipt,status:'PASS',technicalStatus:'COMPLETED',visualStatus:final.status,productionExport:final.productionExport,finishedAt:new Date().toISOString()},null,2),{flag:'wx'})}
- await writeFile(join(directory,'production-result.json'),JSON.stringify(final,null,2),{flag:'wx'});return final;
+ if(active!==directory){const receipt=JSON.parse(await readFile(join(active,'producer-receipt.json'),'utf8'));await writeFile(join(active,'execution.json'),JSON.stringify({...receipt,status:final.materialStatus==='NEEDS_REVISION'?'BLOCKED':'PASS',technicalStatus:'COMPLETED',computationStatus:'COMPLETED',materialStatus:final.materialStatus,authorApproval:'PENDING',visualStatus:final.status,productionExport:final.productionExport,finishedAt:new Date().toISOString()},null,2),{flag:'wx'})}
+ await writeFile(join(resultDirectory,'production-result.json'),JSON.stringify(final,null,2),{flag:'wx'});return final;
 }
-export async function executeLocalTest({input,id,output,expectedRevision,timeoutMs=120000,resumeCheckpoint,revisionNotes,produceDraft=generateAutonomousLocalCarousel,productionExport=finishAutonomousCarouselExport,hermesRunner=runCheckedHermesTask}={}){
+export async function executeLocalTest({input,id,output,expectedRevision,timeoutMs=120000,resumeCheckpoint,revisionNotes,correctionOnly=false,produceDraft=generateAutonomousLocalCarousel,productionExport=finishAutonomousCarouselExport,hermesRunner=runCheckedHermesTask}={}){
  if(!Number.isInteger(expectedRevision)||expectedRevision<0)throw Error('Expected board revision required');
  if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>3600000)throw Error('Invalid timeout');
  const file=resolve(input),dir=resolve(output);
@@ -151,6 +152,15 @@ export async function executeLocalTest({input,id,output,expectedRevision,timeout
  try{
   const running=await updateBoard({input:file,id,to:'RUNNING',expectedRevision});
   let result;
+  if(correctionOnly){
+   if(!resumeCheckpoint||!draft||task.execution.target!=='carousel')throw Error('Correction-only requires an existing carousel checkpoint');
+   autonomous=true;const source=resolve(resumeCheckpoint);
+   const exported=await productionExport({directory:source,publicationDate:JSON.parse(await readFile(join(source,'draft.json'),'utf8')).value.draft.publicationDate,taskId:id,resumeReview:true,resultDirectory:dir});
+   execution={schemaVersion:1,kind:'LOCAL_UNCONFIRMED_DRAFT',taskId:id,startedAt,finishedAt:new Date().toISOString(),status:exported.materialStatus==='NEEDS_REVISION'?'BLOCKED':'PASS',technicalStatus:'COMPLETED',computationStatus:'COMPLETED',materialStatus:exported.materialStatus,visualStatus:exported.status,authorApproval:'PENDING',approved:false,published:false,productionExport:exported.productionExport,parentCheckpoint:source,correctionOnly:true};
+   await writeFile(join(dir,'execution.json'),JSON.stringify(execution,null,2),{flag:'wx'});
+   const next=await updateBoard({input:file,id,to:execution.status==='BLOCKED'?'BLOCKED':'DONE',expectedRevision:running.revision,note:'One action-bound correction of saved PNG review; no topic/writer replay and no author approval'});
+   return {...execution,revision:next.revision};
+  }
   if(hermes){
    const contextRoot=process.env.PERSONA_NIGHT_CONTEXT_DIR;if(!contextRoot)throw Error('Explicit checked Hermes context required');const source=await readFile(join(resolve(contextRoot),'hermes.json'),'utf8');if(Buffer.byteLength(source)>6000)throw Error('Oversized Hermes assignment');const context=JSON.parse(source);
    if(Object.keys(context).some(k=>!['inputFile','prompt','reasoning'].includes(k)))throw Error('Unexpected Hermes assignment field');
