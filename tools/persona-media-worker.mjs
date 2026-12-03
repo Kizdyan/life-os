@@ -515,7 +515,7 @@ export function createPersonaMediaWorker(config=parseWorkerArgs(process.argv.sli
    if(req.headers['x-persona-worker-token']!==token&&videoToken!==token){respond(res,401,{error:'invalid_local_worker_token'});return}
    if(req.method==='GET'&&url.pathname==='/runtime-status'){
     const env=config.apiEnv??process.env;
-    respond(res,200,{...await inspectPersonaRuntime({cache:env.PERSONA_YANDEX_CACHE_DIR,backgroundEnabled:referenceAuto}),background:referenceState.status,
+    respond(res,200,{...await inspectPersonaRuntime({cache:env.PERSONA_YANDEX_CACHE_DIR,backgroundEnabled:referenceAuto,taskSources:env.PERSONA_RUNTIME_TASK_SOURCES}),background:referenceState.status,
      components:await health(config)});return;
    }
    if(req.method==='POST'&&url.pathname==='/integrity/sha256'){
