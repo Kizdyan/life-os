@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {planVisualCorrections,evaluateVisualCorrections} from './persona-carousel-visual-review.mjs';
 import {CAPTION_MAX,validateArticleConsistency} from './persona-reference-intelligence.mjs';
-import {loadProductionCreativeMemory,generateAutonomousLocalCarousel} from './persona-carousel-research.mjs';
+import {loadProductionCreativeMemory,generateAutonomousLocalCarousel,reviewLocalCarouselSources} from './persona-carousel-research.mjs';
 import {createHash} from 'node:crypto';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';import {join} from 'node:path';
@@ -51,4 +51,10 @@ test('a hash-bound legacy short caption can enter repair, without replaying writ
   await writeFile(join(dir,'feedback.json'),JSON.stringify({producerSha256:sha,publicationDate:date,scope:'production-correction',plan:{issues:[]},remarks:['Расширить подпись по проверенному источнику.']}));
   await assert.rejects(generateAutonomousLocalCarousel({publicationDate:date,env:{PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR:dir,PERSONA_EDITORIAL_FEEDBACK_FILE:join(dir,'feedback.json'),PERSONA_CREATIVE_FEEDBACK_FILE:join(dir,'memory.json'),PERSONA_CAROUSEL_VISION_MODEL:'local',PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:11435'},generate:async()=>{throw Error('Writer must not replay')},sourceReviewer:async(r,c,o)=>{assert.equal(c.input.captionArticleRequired,true);assert.ok(o.outputTokenBudget<=2400);throw Error('SOURCE_PHASE_REACHED')}}),/SOURCE_PHASE_REACHED/);
  }finally{await rm(dir,{recursive:true,force:true})}
+});
+
+test('article correction requires an actual article field in the constrained response, not an optional patch',async()=>{
+ await assert.rejects(reviewLocalCarouselSources({draft:{caption:'Old.',slides:[]}},{input:{captionArticleRequired:true},sources:[{content:'Tricia Cooke',url:'https://theasc.com/articles/fixture'}]},{model:'local',generate:async(p,m,o)=>{
+  const d=o.responseSchema.properties.draft;assert.ok(d.required.includes('caption'));assert.equal(d.properties.caption.minLength,1200);assert.equal(d.properties.caption.maxLength,CAPTION_MAX);assert.deepEqual(d.properties.status.enum,['REVISION_PROPOSED']);assert.ok(!d.properties.patches.items.anyOf.some(c=>c.properties.path.const==='caption'));throw Error('ARTICLE_SCHEMA_VERIFIED');
+ }}),/ARTICLE_SCHEMA_VERIFIED/);
 });
