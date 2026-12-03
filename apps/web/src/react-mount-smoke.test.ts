@@ -19,7 +19,7 @@ describe('Life OS and Persona JSX runtime rendering', () => {
   it('renders Persona route without React is not defined', () => {
     stubBrowser('#persona');
     const markup = renderToString(React.createElement(App));
-    expect(markup).toContain('Новый Reels');
+    expect(markup).toContain('+ Видео');
     expect(markup).toContain('Все проекты');
     expect(markup).toContain('appPersonaPage');
     expect(markup).toContain('PERSONA / CREATIVE STUDIO');
@@ -37,7 +37,7 @@ describe('Life OS and Persona JSX runtime rendering', () => {
 
   it('mounts the individual Persona, Erika and Media Brain components', () => {
     stubBrowser('#today');
-    expect(renderToString(React.createElement(PersonaFactory))).toContain('Новый Reels');
+    expect(renderToString(React.createElement(PersonaFactory))).toContain('+ Видео');
     expect(renderToString(React.createElement(MediaBrainCard))).toContain('Контент-контур');
     expect(renderToString(React.createElement(ErikaSheet, {
       items: [],
@@ -50,7 +50,9 @@ describe('Life OS and Persona JSX runtime rendering', () => {
     stubBrowser('#persona');
     const markup = renderToString(React.createElement(PersonaFactory));
     expect(markup).toContain('Все проекты');
-    expect(markup).toContain('Новый Reels');
+    expect(markup).toContain('+ Видео');
+    expect(markup).toContain('+ Фото');
+    expect(markup).toContain('Создать материал');
   });
 
   it('opens Persona on a compact mobile home screen', () => {
