@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {planVisualCorrections,evaluateVisualCorrections} from './persona-carousel-visual-review.mjs';
 import {CAPTION_MAX,validateArticleConsistency} from './persona-reference-intelligence.mjs';
-import {loadProductionCreativeMemory} from './persona-carousel-research.mjs';
+import {loadProductionCreativeMemory,generateAutonomousLocalCarousel} from './persona-carousel-research.mjs';
+import {createHash} from 'node:crypto';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';import {join} from 'node:path';
 const opinion={scores:{readability:4,hierarchy:4,composition:2,brandCoherence:2,imageRelevance:2},issues:[
@@ -37,4 +38,17 @@ test('caption contract is shared and catches inconsistent source-bound entity na
  const r=validateArticleConsistency({caption:'Трэйси Кук.\n\nТрисси Кук.',slides:[]},{entities:[{canonical:'Трисси Кук',variants:['Трэйси Кук'],sourceName:'Tricia Cooke',sourceParagraph:0}]},[{content:'Tricia Cooke'}]);
  assert.ok(r.problems.includes('ENTITY_NAME_CONFLICT'));
  assert.ok(r.problems.includes('CAPTION_ARTICLE_INCOMPLETE'));
+});
+test('a hash-bound legacy short caption can enter repair, without replaying writer and within provider budget',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'persona-caption-migration-'));
+ try{
+  const url='https://theasc.com/articles/fixture',date='2026-12-03',source={url,content:'Actual source evidence. The composer explains Film.'};
+  const value={draft:{title:'Тема',angle:'Ремесло',caption:'Краткая подпись.',musicProposal:'Права неизвестны.',publicationDate:date,slides:[1,2,3,4,5].map(i=>({headline:'Film: наблюдение '+i,body:'Композитор объясняет деталь.',assetId:'asset-'+i,sourceUrls:[url]})),grounding:[1,2,3,4,5].map(index=>({index,sourceUrl:url,quote:'Actual source evidence.'}))},readiness:{content:'AUTHOR_REVIEW_REQUIRED',problems:[]}};
+  const raw=JSON.stringify({status:'UNCONFIRMED_LOCAL_DRAFT',target:'carousel',value,approved:false,published:false}),sha=createHash('sha256').update(raw).digest('hex');
+  await writeFile(join(dir,'draft.json'),raw);await writeFile(join(dir,'producer-receipt.json'),JSON.stringify({kind:'LOCAL_UNCONFIRMED_DRAFT',status:'PASS',stdout:JSON.stringify(value),artifacts:[{path:'draft.json',sha256:sha}]}));
+  await writeFile(join(dir,'autonomous-context.json'),JSON.stringify({input:{autonomous:true,publicationDate:date,selectedTopic:{workTitle:'Film'}},sources:[source],visualAssets:[1,2,3,4,5].map(i=>({id:'asset-'+i}))}));
+  await writeFile(join(dir,'memory.json'),JSON.stringify([{id:'article',scope:'brand',comment:'Подпись — самостоятельная мини-статья.'}]));
+  await writeFile(join(dir,'feedback.json'),JSON.stringify({producerSha256:sha,publicationDate:date,scope:'production-correction',plan:{issues:[]},remarks:['Расширить подпись по проверенному источнику.']}));
+  await assert.rejects(generateAutonomousLocalCarousel({publicationDate:date,env:{PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR:dir,PERSONA_EDITORIAL_FEEDBACK_FILE:join(dir,'feedback.json'),PERSONA_CREATIVE_FEEDBACK_FILE:join(dir,'memory.json'),PERSONA_CAROUSEL_VISION_MODEL:'local',PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:11435'},generate:async()=>{throw Error('Writer must not replay')},sourceReviewer:async(r,c,o)=>{assert.equal(c.input.captionArticleRequired,true);assert.ok(o.outputTokenBudget<=2400);throw Error('SOURCE_PHASE_REACHED')}}),/SOURCE_PHASE_REACHED/);
+ }finally{await rm(dir,{recursive:true,force:true})}
 });

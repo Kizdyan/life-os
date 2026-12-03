@@ -153,7 +153,7 @@ export function localDraftProblems(value,target,context={}){
  if(target!=='carousel')return [];
  const p=value?.draft,problems=[];if(!p||typeof p!=='object')return ['DRAFT_MISSING'];
  for(const [key,max,code] of [['title',160,'TITLE_MISSING'],['angle',500,'ANGLE_MISSING'],['caption',CAPTION_MAX,'CAPTION_MISSING'],['musicProposal',1200,'MUSIC_PROPOSAL_MISSING']])if(!bounded(p[key],max))problems.push(code);
- if(context.input?.autonomous&&(context.input.captionArticleRequired||context.input.authorMemory?.entries?.some(r=>/подпись/iu.test(r.body)))&&(p.caption?.length<1200||String(p.caption??'').split(/\n\s*\n/u).filter(Boolean).length<4))problems.push('CAPTION_ARTICLE_INCOMPLETE');
+ if(context.input?.autonomous&&context.input.captionArticleRequired&&(p.caption?.length<1200||String(p.caption??'').split(/\n\s*\n/u).filter(Boolean).length<4))problems.push('CAPTION_ARTICLE_INCOMPLETE');
  if(typeof p.caption==='string'&&/SOURCE_PASS|CONTENT_PASS|VISUAL_PASS|NEEDS_RECHECK|num_predict|provenance/i.test(p.caption))problems.push('PUBLIC_CAPTION_HAS_TECHNICAL_MARKERS');
  if(!Array.isArray(p.slides)||p.slides.length!==5)return [...problems,'FIVE_SLIDES_REQUIRED'];
  const texts=p.slides.map(s=>[s.headline,s.body].filter(Boolean).join('\n\n'));
