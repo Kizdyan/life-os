@@ -37,7 +37,7 @@ export function planVisualCorrections(opinions){
   if(issue.dimension==='imageRelevance'||/замен.{0,30}(?:постер|фото|кадр|изображ)/u.test(words))action='image-search';
   else if(/насыщ|сепи|цвет|тональ|температур/u.test(words))action='color-grade';
   else if(issue.dimension==='composition')action='crop';
-  const target=action==='text-edit'?(/заголов/u.test(words)?'headline':'body'):action==='image-search'?'assetId':'renderAdjustments';
+  const target=action==='text-edit'?(/шрифт|начертани|межстроч|кегл/u.test(words)?'typography':/заголов/u.test(words)?'headline':'body'):action==='image-search'?'assetId':'renderAdjustments';
   const id=createHash('sha256').update(JSON.stringify([index,issue.dimension,issue.observation,issue.change])).digest('hex').slice(0,20);
   issues.push({id,index,...issue,action,target});
  }
@@ -48,10 +48,21 @@ export function evaluateVisualCorrections(plan,before,after,opinions){
   const a=before.slides[issue.index],b=after.slides[issue.index],action=issue.action;
   let applied=action==='text-edit'?a?.[issue.target]!==b?.[issue.target]:action==='image-search'?a?.assetId!==b?.assetId:action==='color-grade'?a?.renderAdjustments?.photoTreatment!==b?.renderAdjustments?.photoTreatment:a?.renderAdjustments?.fit!==b?.renderAdjustments?.fit;
   const residual=opinions[issue.index];
-  const stillPresent=!residual||(residual.issues??[]).some(i=>i.dimension===issue.dimension&&i.severity==='major')||(residual.scores?.[issue.dimension]??0)<=2;
+  const stillPresent=!residual||(residual.issues??[]).some(i=>i.dimension===issue.dimension&&(i.severity==='major'||issue.severity==='minor'))||(residual.scores?.[issue.dimension]??0)<=2;
   return {...issue,status:applied&&!stillPresent?'RESOLVED':'UNRESOLVED',actionApplied:applied,postRenderAccepted:!stillPresent};
  });
  return {version:1,status:issues.some(i=>i.severity==='major'&&i.status!=='RESOLVED')?'NEEDS_REVISION':'AWAITING_AUTHOR',issues,approved:false,published:false};
+}
+export function verifyCreativeMemoryApplication(memory,draft,article,rendered,opinions){
+ const records=(memory?.entries??[]).map(r=>{
+  let status='AUTHOR_REVIEW_REQUIRED',evidence='Editorial intent needs author review';
+  if(/Боке|Bokeh|долю материалов/iu.test(r.body)){status='NOT_APPLICABLE';evidence='Existing carousel correction; no video filter or new calendar selection'}
+  else if(/подпись/iu.test(r.body)){status=article&&article.problems.length===0?'VERIFIED':'UNVERIFIED';evidence='Source-bound article/entity check; '+String(draft.caption?.length??0)+' characters'}
+  else if(/Cream Editorial/iu.test(r.body)){status=rendered?.compositionPreset==='cream-editorial-v1'&&opinions.every(o=>o.scores.brandCoherence>=3&&!o.issues.some(i=>i.dimension==='brandCoherence'&&i.severity==='major'))?'VERIFIED':'NEEDS_REVISION';evidence='Actual exported composition preset and post-render opinions'}
+  else if(/изображения|фотографии/iu.test(r.body)){status=opinions.every(o=>o.scores.imageRelevance>=3&&!o.issues.some(i=>i.dimension==='imageRelevance'&&i.severity==='major'))?'VERIFIED':'NEEDS_REVISION';evidence='Post-render image relevance; official provenance separately retained'}
+  return {id:r.id,source:r.source,status,evidence};
+ });
+ return {memorySha256:memory?.sha256,records,approved:false,published:false};
 }
 export function assertImageOnlyCorrection(report,parent,opinions){
  if(!imageOnlyCorrectionIndices(opinions))return;

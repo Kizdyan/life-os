@@ -60,6 +60,7 @@ try{
  const page=await browser.newPage({viewport:{width:1440,height:900}});
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.goto(origin+'/#persona',{waitUntil:'domcontentloaded'});
+ await page.getByText('Дополнительные инструменты · референсы и быстрый монтаж',{exact:true}).click();
  const block=page.getByTestId('persona-quick-auto-render');
  await block.waitFor({timeout:20000});
  assert.equal(await block.locator('textarea').count(),1);
@@ -195,9 +196,11 @@ try{
  assert.equal(platformVideo.width,1080);assert.equal(platformVideo.height,1920);
 
  await page.reload({waitUntil:'domcontentloaded'});
+ await page.getByText('Дополнительные инструменты · референсы и быстрый монтаж',{exact:true}).click();
  await page.getByTestId('persona-quick-auto-render').locator('[data-quick-status="completed"]').waitFor({timeout:15000});
  const mobile=await browser.newPage({viewport:{width:390,height:844}});
  await mobile.goto(origin+'/#persona',{waitUntil:'domcontentloaded'});
+ await mobile.getByText('Дополнительные инструменты · референсы и быстрый монтаж',{exact:true}).click();
  await mobile.getByTestId('persona-quick-auto-render').waitFor({timeout:20000});
  await mobile.screenshot({path:join(output,'dashboard-390.png'),fullPage:true,animations:'disabled'});
  assert.deepEqual(errors,[]);
