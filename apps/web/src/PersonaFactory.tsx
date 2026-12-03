@@ -837,7 +837,11 @@ export default function PersonaFactory(){
  if(screen==='home')return <section className="personaFactoryV2 personaMobileHome personaCreativeStudio">
   <header className="personaCreativeCompactHeader">
    <div><small>PERSONA / CREATIVE STUDIO</small><h2>Твоя мастерская</h2></div>
-   <button type="button" className="personaCreativeNew" onClick={()=>createQuickProject('reel')}>+ Новый Reels</button>
+   <div role="group" aria-label="Создать материал">
+    <button type="button" className="personaCreativeNew" onClick={()=>createQuickProject('reel')}>+ Видео</button>
+    <button type="button" className="personaCreativeNew" onClick={()=>createQuickProject('photo')}>+ Фото</button>
+    <button type="button" className="personaCreativeNew" onClick={()=>document.getElementById('persona-editorial-studio')?.scrollIntoView({behavior:'smooth',block:'start'})}>Карусель</button>
+   </div>
   </header>
   <PersonaWeeklyContentCalendar videos={projects} editorialPosts={editorialPosts} onStartVideo={projectId=>{
    const target=projects.find(project=>project.id===projectId&&project.contentType==='reel');
@@ -850,6 +854,7 @@ export default function PersonaFactory(){
     onCreate={saveEditorial} onChange={saveEditorial} onSelect={openEditorial}
     onClose={()=>setEditorialTargetId(null)}/>
   </div>
+  <details className="personaCreativeAdvanced"><summary>Дополнительные инструменты · референсы и быстрый монтаж</summary>
   <PersonaReferenceWorkflows
    videos={projects.filter(p=>p.contentType==='reel').map(p=>({id:p.id,title:p.title}))}
    onCreateCarouselDraft={(title,angle,aiDraft)=>{
@@ -865,6 +870,7 @@ export default function PersonaFactory(){
     select({id:'research-reel-'+Date.now(),title,angle,format:'reel',score:0});
    }}/>
   <PersonaQuickAutoRender/>
+  </details>
   <details className="personaBackupDisclosure"><summary>Сохранность контента · резервная копия</summary><DataPortability/></details>
   <section className="personaCreativeProjectsHome" aria-label="Мои проекты">
    <div className="personaCreativeSectionHead"><div><h3>Мои проекты</h3></div>
@@ -955,7 +961,7 @@ export default function PersonaFactory(){
   {chosen&&!production?.materials.productionBrief?.manualSource&&(workspaceStep==='assets'||(!draft&&workspaceStep==='idea'))&&<div className="captureCard"><small>{chosen.source==='user'?'СОБСТВЕННАЯ ИДЕЯ':chosen.source==='project'?'СОХРАНЁННЫЙ ПРОЕКТ':contentTypeLabel(chosen.format)}</small><h3>{chosen.title}</h3><p>{chosen.angle}</p>{workspaceStep==='assets'&&chosen.format!=='carousel'&&<label className="assetDrop">{asset?(assetIsVideo?<video src={asset} controls preload="metadata" style={{width:'100%',maxHeight:280}}/>:<img src={asset} alt="Исходник"/>):<><b>Добавь исходник</b><span>Файл остаётся в браузере и не отправляется на сервер.</span></>}<input type="file" accept={chosen.format==='photo'?'image/*':'video/*,image/*'} onChange={onAsset}/></label>}<div className="actions"><button className="ghost" onClick={()=>{setChosen(null);setStage('strategy')}}>Другая идея</button><button className="ghost" onClick={()=>createProductionBrief()}>Создать съёмочный бриф</button><button className="primary" disabled={working} onClick={()=>void generate()}>{working?'Собираю…':chosen.format==='carousel'?'Подготовить карусель':'Подготовить сценарий'}</button></div>{mediaProbe&&<div className="status" aria-label="Параметры исходника"><b>Файл:</b> {mediaProbe.name} · {(mediaProbe.bytes/1024/1024).toFixed(2)} МБ · {mediaProbe.mime||'тип неизвестен'}{mediaProbe.width&&mediaProbe.height?` · ${mediaProbe.width}×${mediaProbe.height}`:''}{mediaProbe.durationSec!==undefined?` · ${mediaProbe.durationSec.toFixed(1)} сек.`:''}{mediaProbe.error?` · ${mediaProbe.error}`:''}<p>FPS, качество звука, цвет и содержание пока не измерены. Исходник не загружен на сервер.</p></div>}{status&&<div className="status">{status}</div>}</div>}
   {chosen&&activeProjectId&&workspaceStep==='script'&&<PersonaScenarioWorkspace key={`scenario-workspace:${personaScenarioWorkspaceMountKey(activeProjectId,scenarioWorkspace)}`} project={projects.find(project=>project.id===activeProjectId)??createPersonaProject({id:activeProjectId,title:chosen.title,contentType:chosen.format as PersonaContentType,sourceIdea:chosen.angle,now:new Date().toISOString()})} workspace={scenarioWorkspace} sourceBrief={production?.materials.productionBrief} creativeProfile={{priorities:['смысловые склейки','естественный голос','актёрские паузы'],constraints:['не менять внешность','не выдавать метаданные за просмотр','не копировать чужой сценарий']}} onChange={persistScenarioWorkspace} onCreateBrief={input=>createScenarioProductionBrief(input)} onStrategyAnalyzed={persistStrategyAudit}/>}
   {chosen&&(['reel','short','story'] as const).includes(chosen.format as 'reel'|'short'|'story')&&workspaceStep==='edit'&&<PersonaQuickAutoRender/>}
-  {chosen?.format==='photo'&&workspaceStep==='edit'&&<PersonaPhotoEditor/>}
+  {chosen?.format==='photo'&&(['assets','edit','review','export'] as const).includes(workspaceStep as 'assets'|'edit'|'review'|'export')&&<PersonaPhotoEditor key={chosen.id} stage={workspaceStep as 'assets'|'edit'|'review'|'export'}/>}
   {chosen?.format==='carousel'&&workspaceStep==='edit'&&<PersonaCarouselEditor key={chosen.id} title={chosen.title} initialSlides={draft?.slides}/>}
   {chosen&&workspaceStep==='edit'&&(['reel','short','story'] as const).includes(chosen.format as 'reel'|'short'|'story')&&<details className="personaDeveloperDisclosure"><summary>Advanced (Для разработчика) · Редактор таймлайна</summary><PersonaVideoTimeline key={`video-timeline:${activeProjectId??chosen.id}`} projectId={activeProjectId??chosen.id} initialTimeline={timeline} onTimelineChange={setTimeline}/></details>}
   {production&&(workspaceStep==='script'||workspaceStep==='review')&&<PersonaProductionBriefPanel key={`production-brief:${activeProjectId??'legacy'}`} projectId={activeProjectId??'legacy'} pipeline={production} editor={productionEditor} comment={productionComment} factsChecked={productionFactsChecked} onEditorChange={setProductionEditor} onCommentChange={setProductionComment} onFactsCheckedChange={setProductionFactsChecked} onDecision={decideProduction} onRebuild={()=>createProductionBrief(chosen,production.input.idea.angle)} onAngleChange={updateProductionAngle} onBriefChange={reviseProductionBrief}/>}
