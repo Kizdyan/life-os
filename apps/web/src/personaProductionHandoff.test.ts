@@ -24,6 +24,15 @@ it('official publicity retains copyrighted review-only provenance and never look
  const bg=sourcePhotoBackground('test-post',a);expect(validCinematicBackground(bg)).toBe(true);expect(bg.provenance?.provider).toBe('official-film-publicity');expect(bg.provenance?.generated).toBe(false);expect(bg.provenance?.rightsStatus).toBe('PUBLICATION_PERMISSION_UNCONFIRMED');expect(()=>sourcePhotoBackground('test-post',{...a,downloadUrl:'http://localhost/private'})).toThrow();expect(()=>sourcePhotoBackground('test-post',{...a,filmTitle:'Jaws'})).toThrow();
 });
 
+it('imports a different official distributor through the same review-only validation',async()=>{
+ const {sourcePhotoBackground}=await import('./personaProductionHandoff');const {validCinematicBackground}=await import('./personaEditorialBackgrounds');
+ for(const title of ['Drive-Away Dolls','The Phoenician Scheme',"Honey Don't"]){
+  const slug=title.toLowerCase().replace(/'/g,'').replace(/[^a-z0-9]+/g,'-');
+  const a={id:'official-'+'a'.repeat(64),sha256:'a'.repeat(64),provider:'official-film-publicity',generated:false,sourceUrl:'https://www.focusfeatures.com/'+slug,downloadUrl:'https://images.contentstack.io/v3/assets/still.jpg',title:'Official film still',filmTitle:title,sourcePageSha256:'b'.repeat(64),author:'Focus Features',license:'Copyrighted publicity material',fetchedAt:'2026-12-03T10:00:00Z',mime:'image/jpeg',rightsStatus:'PUBLICATION_PERMISSION_UNCONFIRMED',usageCheck:{scope:'private-author-review-only'}};
+  const bg=sourcePhotoBackground('test-post',a);expect(validCinematicBackground(bg)).toBe(true);expect(()=>sourcePhotoBackground('test-post',{...a,filmTitle:'Other film'})).toThrow();expect(validCinematicBackground({...bg,provenance:{...bg.provenance,downloadUrl:'https://attacker.invalid/still.jpg'}})).toBe(false);
+ }
+});
+
 it('preserves a full portrait publicity poster instead of cropping off the film characters',async()=>{
  const {sourcePhotoBackground}=await import('./personaProductionHandoff');const a={id:'official-'+'a'.repeat(64),sha256:'a'.repeat(64),provider:'official-film-publicity',generated:false,sourceUrl:'https://www.lionsgatepublicity.com/theatrical/good-fortune',downloadUrl:'https://lionsgate.brightspotcdn.com/a/poster.jpg',title:'Payoff Poster',filmTitle:'Good Fortune',sourcePageSha256:'b'.repeat(64),author:'Lionsgate',license:'Copyrighted publicity material',fetchedAt:'2026-12-02T10:00:00Z',mime:'image/jpeg',rightsStatus:'PUBLICATION_PERMISSION_UNCONFIRMED',usageCheck:{scope:'private-author-review-only'},width:3240,height:4800};
  expect(sourcePhotoBackground('test-post',a)).toHaveProperty('fit','contain');expect(sourcePhotoBackground('test-post',{...a,title:'Official film still',width:3600,height:2400})).not.toHaveProperty('fit');

@@ -1,7 +1,28 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {filmImageQueries,officialFilmCandidates,validateFilmImageSelection} from './persona-carousel-backgrounds.mjs';
+import {filmImageQueries,officialFilmCandidates,validateFilmImageSelection,fetchOfficialFilmPage,validCommonsAsset} from './persona-carousel-backgrounds.mjs';
 import {discoverCarouselImages} from './persona-carousel-research.mjs';
+
+test('official identity supports different distributors and films without accepting recommendation images',()=>{
+ for(const title of ['Drive-Away Dolls','The Phoenician Scheme',"Honey Don't"]){
+  const slug=title.toLowerCase().replace(/'/g,'').replace(/[^a-z0-9]+/g,'-');
+  const page={url:'https://www.focusfeatures.com/'+slug,headings:[title],text:title,images:[{src:'https://images.contentstack.io/v3/assets/still.jpg',caption:title+' scene',filmSection:true},{src:'https://images.contentstack.io/v3/assets/other.jpg',caption:'Other film',filmSection:false},{src:'https://images.contentstack.io/v3/assets/FandangoAtHome.png',filmSection:true},{src:'https://images.contentstack.io/v3/assets/store.jpg',caption:'A digital purchase provides a limited license to access the content.'}]};
+  assert.equal(officialFilmCandidates(page,title).length,1);
+  assert.throws(()=>officialFilmCandidates({...page,headings:['Another film'],text:'Another film\nRelated\n'+title},title),/WORK_IDENTITY/);
+  assert.throws(()=>officialFilmCandidates({...page,url:'https://www.focusfeatures.com/another-film'},title),/WORK_IDENTITY/);
+ }
+});
+
+test('source routing continues after a wrong studio redirect, retaining strict identity',async()=>{
+ const visited=[];
+ const page=await fetchOfficialFilmPage('Drive-Away Dolls',{readPage:async(url)=>{visited.push(url);return url.includes('lionsgate')?{url:'https://www.lionsgatepublicity.com/theatrical/good-fortune',text:'Good Fortune',images:[]}:{url,text:'Drive-Away Dolls',headings:['Drive-Away Dolls'],images:[{src:'https://images.contentstack.io/v3/assets/still.jpg',caption:'Scene',filmSection:true}]}}});
+ assert.equal(page.url,'https://www.focusfeatures.com/drive-away-dolls');assert.equal(visited.length,2);assert.ok(page.sourceAttempts.some(r=>r.status==='REJECTED'));
+});
+
+test('cached official source validation preserves rights and rejects a different work or CDN',()=>{
+ const a={id:'official-'+'a'.repeat(64),sha256:'a'.repeat(64),provider:'official-film-publicity',generated:false,filmTitle:'Drive-Away Dolls',license:'Copyrighted publicity material',fetchedAt:'2026-12-03T10:00:00Z',sourceUrl:'https://www.focusfeatures.com/drive-away-dolls',downloadUrl:'https://images.contentstack.io/v3/assets/still.jpg',sourcePageSha256:'b'.repeat(64),rightsStatus:'PUBLICATION_PERMISSION_UNCONFIRMED',usageCheck:{scope:'private-author-review-only'},width:1600,height:1000,mime:'image/jpeg'};
+ assert.equal(validCommonsAsset(a),true);assert.equal(validCommonsAsset({...a,filmTitle:'Other film'}),false);assert.equal(validCommonsAsset({...a,downloadUrl:'https://attacker.invalid/still.jpg'}),false);assert.equal(validCommonsAsset({...a,rightsStatus:'APPROVED'}),false);
+});
 test('live controller rejects irrelevant pictures, repeats a work-scoped search once and never uses bare old queries',async()=>{
  const report={draft:{slides:Array.from({length:5},(_,i)=>({headline:'Scene '+i,body:'Gabriel in the film.'}))}},context={input:{selectedTopic:{workTitle:'Good Fortune'}},visualAssets:[],sources:[]};let searches=0,reviews=0;
  const assets=await discoverCarouselImages(report,context,[0,1,2,3,4],{model:'local',profile:{},env:{PERSONA_EDITORIAL_HANDOFF_DIR:'/cache'},search:async(title,opts)=>{assert.equal(title,'Good Fortune');assert.ok(opts.queries.every(q=>q.query.includes('"Good Fortune"')));searches++;return {assets:Array.from({length:5},(_,i)=>({id:searches+'-'+i,filmTitle:title,title:'Official scene'})),images:['/9j/AA==']}},generate:async(p,m,opts)=>{reviews++;assert.ok(opts.sourceImages);return {draft:{selections:Object.fromEntries([0,1,2,3,4].map(i=>[i,{candidate:i,relevant:reviews>1,confidence:reviews>1?'clear':'uncertain',reason:'Visible scene relevance'}]))}}}});
