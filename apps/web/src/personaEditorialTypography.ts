@@ -6,13 +6,14 @@ export function hierarchyCopy(s:EditorialHierarchy):string{
 }
 const attached=new Set('в во к ко с со у о об от до из за на по не но и а ли же без для при под над перед про что чтобы как'.split(' '));
 /** Keep short Russian prepositions/conjunctions with the following word. */
-export function wrapEditorialText(text:string,width:number,measure:(s:string)=>number):string[]{
+export function wrapEditorialText(text:string,width:number,measure:(s:string)=>number,keepNumericUnits=false):string[]{
  const lines:string[]=[];
  for(const paragraph of text.split('\n')){
   const words=paragraph.trim().split(/\s+/u).filter(Boolean),units:string[]=[];
   for(let i=0;i<words.length;i++){
    let unit=words[i];
    while(i+1<words.length&&attached.has(words[i].toLocaleLowerCase('ru').replace(/^[«„“"(]+|[»”"),.:;!?—]+$/gu,'')))unit+=' '+words[++i];
+   if(keepNumericUnits&&/^\d+(?:[.,]\d+)?$/u.test(words[i])&&/^(?:Гц|кГц|МГц|Hz|kHz|MHz|дБ|dB|LUFS|%)[,.;:!?)]?$/u.test(words[i+1]??''))unit+=' '+words[++i];
    units.push(unit);
   }
   let line='';

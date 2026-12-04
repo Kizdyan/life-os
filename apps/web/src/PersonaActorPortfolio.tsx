@@ -1,3 +1,4 @@
+import {personaRandomUUID} from './personaBrowserIntegrity';
 import React,{useEffect,useState} from 'react';
 import {personaLightingPlan} from '../../../packages/core/src/persona-lighting.mjs';
 import {generateActorPortfolio,visualIdentityConfig,type ActorPortfolioProject} from '../../../packages/core/src/persona-arsenal.mjs';
@@ -30,7 +31,7 @@ export default function PersonaActorPortfolio({onBack}:{onBack:()=>void}){
  },[]);
  function createProject(){
   try{
-   const id='actor-'+crypto.randomUUID();
+   const id='actor-'+personaRandomUUID();
    const project=addActorPortfolio(localStorage,{id,title,genre});
    setProjects(readActorPortfolios(localStorage));setActive(project);setDirty(false);setError('');
   }catch(e){setError((e as Error).message)}

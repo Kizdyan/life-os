@@ -7,6 +7,25 @@ import {createPersonaMediaWorker} from './persona-media-worker.mjs';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 
+test('closing a visual-review client cancels inference and releases the worker slot',async()=>{
+ let entered,stopped,calls=0;
+ const ready=new Promise(r=>entered=r),cancelled=new Promise(r=>stopped=r);
+ const root=await mkdtemp(join(tmpdir(),'visual-cancel-'));
+ const worker=createPersonaMediaWorker({port:0,outputRoot:root,visualReview:async({signal})=>{
+  if(++calls>1)return {fixture:true};entered();
+  return new Promise((ok,no)=>signal.addEventListener('abort',()=>{stopped();no(signal.reason)},{once:true}));
+ }});
+ const base='http://127.0.0.1:'+await worker.start(),controller=new AbortController();
+ const post=signal=>fetch(base+'/carousel-visual-review',{method:'POST',headers:{'Content-Type':'application/json','X-Persona-Worker-Token':worker.token},body:'{}',signal});
+ let timer;
+ try{
+  const request=post(controller.signal).catch(e=>e);await ready;controller.abort();await request;
+  await Promise.race([cancelled,new Promise((_,no)=>{timer=setTimeout(()=>no(Error('inference was not cancelled')),2000)})]);
+  clearTimeout(timer);await new Promise(r=>setImmediate(r));
+  const next=await post();assert.equal(next.status,200);assert.equal((await next.json()).fixture,true);
+ }finally{clearTimeout(timer);controller.abort();worker.server.closeAllConnections();await new Promise(r=>worker.server.close(r));await rm(root,{recursive:true,force:true})}
+});
+
 test('idea selection endpoint rejects a foreign project and a legacy unaudited proposal before model work',async()=>{
  const root=await mkdtemp(join(tmpdir(),'persona-worker-idea-audit-'));
  const id='11111111-1111-4111-8111-111111111111',dir=join(root,'ideas-'+id);await mkdir(dir);
@@ -238,4 +257,11 @@ test('script draft bridge requires local token, rejects foreign origins, never f
   assert.equal(payload.model,'qwen3:4b-instruct');
   assert.equal(invoked,1);
  }finally{await new Promise(r=>worker.server.close(r));await rm(root,{recursive:true,force:true})}
+});
+
+test('health checks the configured bounded local model endpoint rather than another Ollama store',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'worker-profile-')),model='qwen3.6:27b-q4_K_M',calls=[],originalFetch=globalThis.fetch;
+ const worker=createPersonaMediaWorker({port:0,outputRoot:dir,ollamaModel:model,apiEnv:{PERSONA_REFERENCE_OLLAMA_ENDPOINT:'http://127.0.0.1:11435',PERSONA_REFERENCE_OLLAMA_CONTEXT:'65536',PERSONA_REFERENCE_OLLAMA_TIMEOUT_MS:'1800000'}});
+ globalThis.fetch=async(url,init)=>{if(String(url).includes('/api/tags')){calls.push(String(url));return Response.json({models:String(url).includes(':11435/')?[{name:model}]:[]})}return originalFetch(url,init)};
+ try{const base='http://127.0.0.1:'+await worker.start(),h=await(await originalFetch(base+'/health')).json();assert.equal(h.components.ollama,true);assert.equal(h.model,model);assert.deepEqual(calls,['http://127.0.0.1:11435/api/tags']);assert.equal(h.components.ffmpeg,false,'Model availability cannot fabricate missing media tools');assert.equal(h.ok,false)}finally{globalThis.fetch=originalFetch;await new Promise(r=>worker.server.close(r));await rm(dir,{recursive:true,force:true})}
 });

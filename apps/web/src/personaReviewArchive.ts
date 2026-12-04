@@ -1,3 +1,4 @@
+import {personaSha256} from './personaBrowserIntegrity';
 /** Derived review archives are deliberately separate from original photos.
  * The archived bytes and their evidence never authorize public delivery. */
 import type {EditorialPost} from './personaEditorialModel';
@@ -5,7 +6,7 @@ import {editorialDesignHash} from './personaEditorialModel';
 export type ReviewArchiveEvidence={version:1;contentId:string;revision:number;designHash:string;zipSha256:string;bytes:number;createdAt:string;technical:'TECHNICAL_CHECKS_PASS'|'TECHNICAL_REVIEW_REQUIRED';visual:'BLOCKED'|'REVISION_SUGGESTED'|'AUTHOR_REVIEW_REQUIRED';independence:'MODEL_FAMILY_NOT_VERIFIED';publicationAuthorized:false};
 export type ReviewArchiveRecord={key:string;evidence:ReviewArchiveEvidence;blob:Blob};
 const DB='persona-editorial-review-archives-v1',STORE='archives',MAX_BYTES=256*1024*1024;
-const sha=async(blob:Blob)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))).map(b=>b.toString(16).padStart(2,'0')).join('');
+const sha=async(blob:Blob)=>await personaSha256(await blob.arrayBuffer());
 const archiveKey=(contentId:string,revision:number)=>JSON.stringify([contentId,revision]);
 export function validateReviewArchive(record:unknown):ReviewArchiveRecord{
  const r=record as ReviewArchiveRecord,e=r?.evidence;

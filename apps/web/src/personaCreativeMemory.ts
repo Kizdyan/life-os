@@ -24,6 +24,7 @@ export function rememberCreativeStyle(storage:Pick<Storage,'setItem'>,post:Edito
 export function applyCreativeStyle(post:EditorialPost,style:CreativeStyle|null):EditorialPost{
  if(!style||post.kind!=='carousel'||post.approvals.topic||post.approvals.content||post.approvals.design||post.id==='jaws-old-money-editorial-v1')return post;
  const s=validateCreativeStyle(style);
+ if(post.compositionPreset==='cream-editorial-v1'&&s.compositionPreset!=='cream-editorial-v1')return post;
  return s.compositionPreset==='cream-editorial-v1'?applyCreamEditorial(post):reviseEditorialPost(post,{preset:s.preset,fontPreset:s.fontPreset});
 }
 export function mergeCreativeStyle(local:CreativeStyle|null,incoming:CreativeStyle|null):CreativeStyle|null{

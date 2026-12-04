@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {importResearchCarousel,parseResearchPacket,RESEARCH_CAROUSEL_EXAMPLE} from './personaResearchCarousel';
+import {importFreshResearchCarousel,importResearchCarousel,parseResearchPacket,RESEARCH_CAROUSEL_EXAMPLE} from './personaResearchCarousel';
 import {
  approveEditorialStep,editorialContentHash,editorialSourcesPass,editorialStage,
  reviseEditorialPost,setEditorialSourceReviewed,createBaselinePauseCarousel,
@@ -10,6 +10,7 @@ import {
 
 const fixture=()=>JSON.stringify(RESEARCH_CAROUSEL_EXAMPLE);
 describe('Persona research-backed carousel importer',()=>{
+ it('uses approved Cream for new production without changing historical constructors',()=>{const fresh=importFreshResearchCarousel('fresh-production',fixture());expect(fresh.preset).toBe('cream');expect(fresh.fontPreset).toBe('literata-golos');expect(fresh.compositionPreset).toBe('cream-editorial-v1');expect(importResearchCarousel('archive',fixture()).preset).toBe('chocolate-graphite')});
  it('rejects absent or dangerous source links and never invents facts',()=>{
   const noSources=structuredClone(RESEARCH_CAROUSEL_EXAMPLE);
   noSources.slides[0].sources=[];

@@ -1,10 +1,12 @@
 #!/usr/bin/env node
+import {storeObservationPacket,readObservationPackets} from './persona-publication-inbox.mjs';
+import {readEditorialHandoffs,readEditorialProductionAsset} from './persona-editorial-handoff.mjs';
 import {reviewCarouselVisual} from './persona-carousel-visual-review.mjs';
-import {indexReferences} from './persona-reference-intelligence.mjs';
+import {indexReferences,referenceProviderOptions} from './persona-reference-intelligence.mjs';
 import {indexReferenceVideos} from './persona-reference-video.mjs';
 import {pickVision} from './persona-yandex-start.mjs';
 import {prepareAboutMe,readAboutMeImage} from './persona-about-me-bridge.mjs';
-import {inspectPersonaRuntime,RUNTIME_PROTOCOL} from './persona-runtime-status.mjs';
+import {inspectPersonaRuntime,RUNTIME_PROTOCOL,readPersonaBuildIdentity} from './persona-runtime-status.mjs';
 import {readTakeBindings} from '../packages/core/src/persona-manual-script.mjs';
 /**
  * Local Persona AI Media Worker. This is intentionally a loopback-only bridge
@@ -49,6 +51,7 @@ import {generateCarouselBackground,carouselBackgroundStatus} from './persona-car
 import {localCreativeRevision} from './persona-creative-revision.mjs';
 
 const here=resolve(fileURLToPath(new URL('.',import.meta.url)));
+const WORKER_BUILD=Object.freeze(readPersonaBuildIdentity());
 const host='127.0.0.1';
 const maxFile=2*1024*1024*1024, maxTotal=4*1024*1024*1024;
 const takeName=/^(?:S(?:0[1-9]|[12]\d|30)_take(?:0[1-9]|[1-9]\d)|(?:A|B)0[1-4]_[a-z0-9_-]+_take(?:0[1-9]|[1-9]\d))\.(?:mp4|mov|mkv|webm|m4v)$/i;
@@ -80,13 +83,13 @@ function permittedOrigin(origin,musicPort){
  return allowed||Number.isInteger(musicPort)&&musicPort>=1024&&musicPort<=65535&&
   (origin==='http://localhost:'+musicPort||origin==='http://127.0.0.1:'+musicPort);
 }
-async function ollamaHasModel(model){
- try{const response=await fetch('http://127.0.0.1:11434/api/tags',{signal:AbortSignal.timeout(1500)});const body=await response.json();return Boolean(response.ok&&body?.models?.some(entry=>entry?.name===model))}catch{return false}
+async function ollamaHasModel(model,endpoint='http://127.0.0.1:11434'){
+ try{const response=await fetch(endpoint+'/api/tags',{signal:AbortSignal.timeout(1500)});const body=await response.json();return Boolean(response.ok&&body?.models?.some(entry=>entry?.name===model))}catch{return false}
 }
 async function health(config){
  const ffmpeg=Boolean(config.ffmpegDir&&await exists(join(config.ffmpegDir,process.platform==='win32'?'ffmpeg.exe':'ffmpeg'))&&await exists(join(config.ffmpegDir,process.platform==='win32'?'ffprobe.exe':'ffprobe')));
  const whisper=Boolean(config.whisperCli&&config.whisperModel&&await exists(config.whisperCli)&&await exists(config.whisperModel));
- const ollama=modelName.test(config.ollamaModel)&&await ollamaHasModel(config.ollamaModel);
+ const ollama=modelName.test(config.ollamaModel)&&await ollamaHasModel(config.ollamaModel,referenceProviderOptions(config.apiEnv??process.env)?.endpoint);
  const unavailable=[!ffmpeg?'FFmpeg/FFprobe':null,!whisper?'Whisper CLI or multilingual model':null,!ollama?'Ollama model '+config.ollamaModel:null].filter(Boolean);
  return {ok:unavailable.length===0,components:{ffmpeg,whisper,ollama},reason:unavailable.length?unavailable.join('; ')+' unavailable':null};
 }
@@ -146,10 +149,13 @@ async function inspectUploadedTake(path,config,{musicMaster=false}={}){
 }
 async function sessionView(s){
  const canonical=await s.production.read();
- const state=canonical.status==='FAILED'?(s.cancelled?'cancelled':'failed'):
+ // The live subprocess callback still owns its final lifecycle write and lock.
+ // Restart recovery has no live running session and trusts the durable record.
+ const pendingTerminal=s.state==='running'&&['FAILED','AWAITING_APPROVAL'].includes(canonical.status);
+ const state=pendingTerminal?'running':canonical.status==='FAILED'?(s.cancelled?'cancelled':'failed'):
   canonical.status==='AWAITING_APPROVAL'?'completed':
   ['ANALYZING','EDITING','QUALITY_CHECK'].includes(canonical.status)?'running':'uploading';
- const error=canonical.status==='FAILED'?canonical.failure?.message??'Ошибка рендера':null;
+ const error=['failed','cancelled'].includes(state)?canonical.failure?.message??'Ошибка рендера':null;
  const evidence=join(s.output,'evidence','analysis.json'), decisions=join(s.output,'decisions.ai.json'), timeline=join(s.output,'timeline.json'), finished=join(s.output,'ai-edited-reel.mp4');
  let stage=s.stage;
  if(state==='running')stage=s.files.has('result')?'technical_qa':s.files.has('finished')?'color_render':s.files.has('timeline')?'ffmpeg_timeline':s.files.has('decisions')?'ollama_selection':s.files.has('evidence')?'whisper_asr':'intake';
@@ -206,6 +212,10 @@ function runProcess(s,config){
 export function createPersonaMediaWorker(config=parseWorkerArgs(process.argv.slice(2))){
  const sessions=new Map();
  const token=randomUUID();
+ const phoneAddress=config.phoneAddress;
+ const privateV4=ip=>{const m=/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(ip??'');return Boolean(m&&m.slice(1).every(n=>Number(n)<=255)&&(m[1]==='10'||m[1]==='192'&&m[2]==='168'||m[1]==='172'&&Number(m[2])>=16&&Number(m[2])<=31))};
+ if(phoneAddress&&(!privateV4(phoneAddress)||!config.frontend))throw Error('Phone access requires a private IPv4 address and combined frontend');
+ const phoneCode=randomUUID(),phoneSession=randomUUID();
  const quickRender=createPersonaQuickRenderService(config);
  // Opt-in scheduling extends this Worker; job.json remains the only durable authority.
  const queueConfig=config.productionQueue;
@@ -472,11 +482,20 @@ export function createPersonaMediaWorker(config=parseWorkerArgs(process.argv.sli
  const directorDecisions=new Map();let directorPending=null,ideationBusy=false,activeExport=false,externalBusy=false;const externalCalls=[];const activeEditorialRuns=new Set();
  const briefHash=brief=>createHash('sha256').update(JSON.stringify(brief)).digest('hex');
  const server=createServer(async(req,res)=>{
-  const expected=new Set(['127.0.0.1:'+server.address().port,'localhost:'+server.address().port]);if(!expected.has(req.headers.host||'')){respond(res,403,{error:'host_not_allowed'});return}
+  const expected=new Set(['127.0.0.1:'+server.address().port,'localhost:'+server.address().port,...(phoneAddress?[phoneAddress+':'+server.address().port]:[])]);if(!expected.has(req.headers.host||'')){respond(res,403,{error:'host_not_allowed'});return}
+  const peer=(req.socket.remoteAddress??'').replace(/^::ffff:/,''),loopback=['127.0.0.1','::1'].includes(peer);
+  if(phoneAddress&&!loopback&&!privateV4(peer)){respond(res,403,{error:'private_network_only'});return}
   const origin=req.headers.origin;
   const allowedOrigin=config.frontend?origin==='http://'+req.headers.host:permittedOrigin(origin,config.musicOriginPort);
   if(origin&&!allowedOrigin){respond(res,403,{error:'origin_not_allowed'});return}
   const url=new URL(req.url||'/','http://127.0.0.1');
+  const phoneRequest=phoneAddress&&(!loopback||req.headers.host===phoneAddress+':'+server.address().port);
+  if(phoneAddress&&url.pathname==='/persona-pair'){
+   if(req.method!=='GET'||url.searchParams.get('code')!==phoneCode){respond(res,403,{error:'pairing_required'});return}
+   res.writeHead(303,{'Set-Cookie':'persona_phone='+phoneSession+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200','Location':'/#persona','Referrer-Policy':'no-referrer','Cache-Control':'no-store'});res.end();return;
+  }
+  const paired=(req.headers.cookie??'').split(';').some(c=>c.trim()==='persona_phone='+phoneSession);
+  if(phoneRequest&&((url.pathname.startsWith('/persona-worker/'))||url.pathname==='/health')&&!paired){respond(res,401,{error:'phone_pairing_required'});return}
   if(config.frontend){
    const prefix='/persona-worker';
    if(!url.pathname.startsWith(prefix+'/')){config.frontend(req,res,url);return}
@@ -489,15 +508,31 @@ export function createPersonaMediaWorker(config=parseWorkerArgs(process.argv.sli
     const musicStudio=Boolean(config.musicLut&&await exists(config.musicLut));
 
     const status=await health(config);
-    respond(res,200,{...status,service:'persona-media-worker',runtimeProtocol:RUNTIME_PROTOCOL,creativeDirector:true,musicStudio,productionLut:musicStudio,quickRender:true,quickRenderConfigured:Boolean(config.quickPlanner||config.quickVisionBatch||(config.apiEnv??process.env).OPENROUTER_API_KEY),externalIdeas:externalIdeaStatus(config.apiEnv??process.env),carouselResearch:{configured:Boolean((config.apiEnv??process.env).PERPLEXITY_API_KEY),requiresConsent:true,provider:'perplexity'},carouselIndependentReview:{configured:Boolean((config.apiEnv??process.env).PERPLEXITY_API_KEY&&(config.apiEnv??process.env).PERSONA_CAROUSEL_REVIEW_MODEL),requiresConsent:true,provider:'perplexity'},referenceBackground:referenceState,token,model:config.ollamaModel,ffmpegDir:config.ffmpegDir?true:false});return;
+    respond(res,200,{...status,service:'persona-media-worker',runtimeProtocol:RUNTIME_PROTOCOL,build:WORKER_BUILD,creativeDirector:true,musicStudio,productionLut:musicStudio,quickRender:true,quickRenderConfigured:Boolean(config.quickPlanner||config.quickVisionBatch||(config.apiEnv??process.env).OPENROUTER_API_KEY),externalIdeas:externalIdeaStatus(config.apiEnv??process.env),carouselResearch:{configured:Boolean((config.apiEnv??process.env).PERPLEXITY_API_KEY),requiresConsent:true,provider:'perplexity'},carouselIndependentReview:{configured:Boolean((config.apiEnv??process.env).PERPLEXITY_API_KEY&&(config.apiEnv??process.env).PERSONA_CAROUSEL_REVIEW_MODEL),requiresConsent:true,provider:'perplexity'},localVisualReview:{timeoutMs:referenceProviderOptions(config.apiEnv??process.env)?.timeoutMs??180000},referenceBackground:referenceState,token,model:config.ollamaModel,ffmpegDir:config.ffmpegDir?true:false});return;
    }
    const hookRoute=/^\/hook-tests\/([a-f0-9-]{36})\/(render|variant\/([1-3]))$/.exec(url.pathname);
    const videoToken=req.method==='GET'&&((url.pathname.endsWith('/video')||url.pathname.endsWith('/video-full'))||hookRoute?.[3]||/^\/music-studio\/[a-f0-9-]{36}\/source$/.test(url.pathname)||/\/export-video\/(shorts|reels|vk|youtube)$/.test(url.pathname)||/^\/quick-render\/[0-9a-f-]{36}\/export\/[a-z0-9-]+$/.test(url.pathname)||/^\/quick-render\/[0-9a-f-]{36}\/quality-(?:report|contact-sheet)$/.test(url.pathname))?url.searchParams.get('token'):null;
    if(req.headers['x-persona-worker-token']!==token&&videoToken!==token){respond(res,401,{error:'invalid_local_worker_token'});return}
    if(req.method==='GET'&&url.pathname==='/runtime-status'){
     const env=config.apiEnv??process.env;
-    respond(res,200,{...await inspectPersonaRuntime({cache:env.PERSONA_YANDEX_CACHE_DIR,backgroundEnabled:referenceAuto}),background:referenceState.status,
+    respond(res,200,{...await inspectPersonaRuntime({cache:env.PERSONA_YANDEX_CACHE_DIR,backgroundEnabled:referenceAuto,taskSources:env.PERSONA_RUNTIME_TASK_SOURCES}),background:referenceState.status,
      components:await health(config)});return;
+   }
+   if(req.method==='POST'&&url.pathname==='/integrity/sha256'){
+    let bytes=0;const hash=createHash('sha256');for await(const part of req){bytes+=part.length;if(bytes>256*1024*1024)fail('integrity input too large');hash.update(part)}
+    respond(res,200,{sha256:hash.digest('hex'),bytes});return;
+   }
+   if(url.pathname==='/publication-observations'){
+    if(req.method==='GET'){respond(res,200,{version:1,packets:await readObservationPackets(config.outputRoot)});return}
+    if(req.method==='POST'){respond(res,200,await storeObservationPacket(config.outputRoot,await json(req,2*1024*1024)));return}
+   }
+   if(req.method==='GET'&&url.pathname==='/editorial-production'){
+    respond(res,200,await readEditorialHandoffs((config.apiEnv??process.env).PERSONA_EDITORIAL_HANDOFF_DIR));return;
+   }
+   const productionAsset=/^\/editorial-production\/([a-f0-9-]{36}-[A-Za-z0-9_-]{1,80})\/asset\/([a-f0-9]{64})$/.exec(url.pathname);
+   if(req.method==='GET'&&productionAsset){
+    const result=await readEditorialProductionAsset(config.apiEnv??process.env,productionAsset[1],productionAsset[2]);
+    res.writeHead(200,{'Content-Type':result.mime,'Content-Length':result.bytes.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(result.bytes);return;
    }
    if(url.pathname.startsWith('/production-queue')){
     if(!queueRoot)fail('Production queue is disabled; existing manual tools remain available');
@@ -550,17 +585,19 @@ export function createPersonaMediaWorker(config=parseWorkerArgs(process.argv.sli
     if(ideationBusy||directorPending||activeExport||musicBusy||hookBusy||producerBusy||quickRender.isBusy()||[...sessions.values()].some(j=>j.state==='running'))fail('Local AI is busy');
     ideationBusy=true;
     try{
-     const model=env.PERSONA_CAROUSEL_VISION_MODEL||await pickVision();
+     const localInference=referenceProviderOptions(env);
+     const model=env.PERSONA_CAROUSEL_VISION_MODEL||(localInference?null:await pickVision());
      if(!model)fail('Local vision model not available');
-     respond(res,200,await indexReferences({cache:env.PERSONA_YANDEX_CACHE_DIR,model,limit:body.limit??1,log:()=>{}}));
+     respond(res,200,await indexReferences({cache:env.PERSONA_YANDEX_CACHE_DIR,model,localInference,limit:body.limit??1,log:()=>{}}));
     }finally{ideationBusy=false}return;
    }
    if(req.method==='POST'&&url.pathname==='/carousel-visual-review'){
     const body=await json(req,12*1024*1024);
     if(ideationBusy||directorPending||activeExport||musicBusy||hookBusy||producerBusy||quickRender.isBusy()||[...sessions.values()].some(j=>j.state==='running'))fail('Local AI is busy');
     ideationBusy=true;
-    try{respond(res,200,await (config.visualReview??reviewCarouselVisual)({request:body,model:(config.apiEnv??process.env).PERSONA_CAROUSEL_VISION_MODEL,referenceCache:(config.apiEnv??process.env).PERSONA_YANDEX_CACHE_DIR}));}
-    finally{ideationBusy=false}return;
+    const cancelled=new AbortController(),onClose=()=>{if(!res.writableEnded)cancelled.abort()};res.once('close',onClose);
+    try{respond(res,200,await (config.visualReview??reviewCarouselVisual)({request:body,model:(config.apiEnv??process.env).PERSONA_CAROUSEL_VISION_MODEL,referenceCache:(config.apiEnv??process.env).PERSONA_YANDEX_CACHE_DIR,localInference:referenceProviderOptions(config.apiEnv??process.env),signal:cancelled.signal}));}
+    finally{res.off('close',onClose);ideationBusy=false}return;
    }
    if(req.method==='POST'&&url.pathname==='/carousel-creative-revision'){
     const body=await json(req,10000);
@@ -1026,17 +1063,18 @@ export function createPersonaMediaWorker(config=parseWorkerArgs(process.argv.sli
    if(await exists(join(cache,'about-me','photo-review.lock'))){referenceState={...referenceState,status:'WAITING_FOR_PHOTOS'};return}
    const stage=referenceTurn++%2===0?'frames':'video';
    const report=stage==='frames'?await (async()=>{
-    const model=referenceEnv.PERSONA_CAROUSEL_VISION_MODEL||await pickVision();if(!model)fail('Local vision model unavailable');
-    return indexReferences({cache,model,limit:1,log:()=>{}});
+    const localInference=referenceProviderOptions(referenceEnv);
+    const model=referenceEnv.PERSONA_CAROUSEL_VISION_MODEL||(localInference?null:await pickVision());if(!model)fail('Explicit verified local vision model required');
+    return indexReferences({cache,model,localInference,limit:1,log:()=>{}});
    })():await indexReferenceVideos({cache,limit:1,ffmpegDir:config.ffmpegDir,whisperCli:config.whisperCli,whisperModel:config.whisperModel});
    referenceState={status:'IDLE',lastRun:new Date().toISOString(),report:{stage,analyzed:report.analyzed,reused:report.reused,remaining:report.remaining,blocked:report.blocked,errors:report.errors.length},error:null};
   }catch(error){referenceState={...referenceState,status:'ERROR',lastRun:new Date().toISOString(),error:String(error.message).replace(/https?:\/\/\S+/g,'[URL omitted]').slice(0,300)}}
   finally{queueBusy=false;ideationBusy=false}
  }
  server.once('close',()=>{queueStopped=true;if(queueTimer)clearInterval(queueTimer);if(referenceTimer)clearInterval(referenceTimer)});
- return {server,token,config,start:()=>new Promise((resolveStart,reject)=>{
+ return {server,token,config,phonePairUrl:()=>phoneAddress?'http://'+phoneAddress+':'+server.address().port+'/persona-pair?code='+phoneCode:null,start:()=>new Promise((resolveStart,reject)=>{
   server.once('error',reject);
-  server.listen(config.port,host,()=>{server.off('error',reject);
+  server.listen(config.port,phoneAddress?'0.0.0.0':host,()=>{server.off('error',reject);
    if(queueRoot){queueTimer=setInterval(()=>tickProductionQueue().catch(()=>{}),queueConfig.intervalMs??60000).unref();
     tickProductionQueue().catch(()=>{});}
    if(referenceAuto)referenceTimer=setInterval(()=>{void tickReferenceQueue()},60000).unref();

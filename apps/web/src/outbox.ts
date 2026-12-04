@@ -1,3 +1,4 @@
+import {personaRandomUUID} from './personaBrowserIntegrity';
 import type { Item } from './types';
 
 // Keep the original array/key and required fields readable by older clients.
@@ -64,7 +65,7 @@ export async function enqueueOutcome(x: PendingOutcome, item?: Item): Promise<vo
   await mutateOutbox(queue => {
     if (x.idempotencyKey && queue.some(entry => entry.idempotencyKey === x.idempotencyKey)) return;
     queue.push({
-      ...x, idempotencyKey: x.idempotencyKey ?? crypto.randomUUID(),
+      ...x, idempotencyKey: x.idempotencyKey ?? personaRandomUUID(),
       ...(item ? { item: { ...item } } : {}), state: 'PENDING',
     });
   });

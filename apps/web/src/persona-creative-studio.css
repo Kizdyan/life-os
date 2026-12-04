@@ -261,7 +261,9 @@ main.appPersonaPage>.personaCreativeStudio{order:2;width:100%;min-width:0}
 .personaCreativeCompactHeader{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:12px 0 6px}
 .personaCreativeCompactHeader small{display:block;color:#847559;letter-spacing:.17em;font-size:10px;font-weight:700}
 .personaCreativeCompactHeader h2{font:500 clamp(30px,4vw,47px)/1.16 'Cormorant Garamond',Georgia,serif;color:#252c35;margin:5px 0 0}
-.personaCreativeCompactHeader .personaCreativeNew{min-height:45px;border-radius:9px;padding:10px 18px}
+.personaCreativeCompactHeader .personaCreativeNew{position:static;margin:0;min-height:45px;border-radius:9px;padding:10px 18px}
+.personaCreativeCompactHeader [role="group"]{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+@media(max-width:570px){.personaCreativeCompactHeader{flex-direction:column}.personaCreativeCompactHeader [role="group"]{justify-content:flex-start}}
 .personaCreativeProjectsHome{margin:10px 0 28px}
 .personaCreativeProjectsHome .personaCreativeSectionHead{margin-bottom:18px}
 .personaCreativeProjectsHome .personaCreativeGrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}

@@ -1,3 +1,4 @@
+import {personaRandomUUID} from './personaBrowserIntegrity';
 import { outcome } from './api';
 import { enqueueOutcome, readOutbox, requireOutboxWriter, updatePendingOutcome } from './outbox';
 import type { Item } from './types';
@@ -15,7 +16,7 @@ export function cachedToday(date: string): Item[] {
  */
 export async function submitQueuedOutcome(item: Item, command: 'complete' | 'not_complete',
   { online, items }: { online: boolean; items: Item[] }): Promise<'PENDING' | 'CONFIRMED'> {
-  const idempotencyKey = crypto.randomUUID();
+  const idempotencyKey = personaRandomUUID();
   await enqueueOutcome({ itemId: item.id, command, createdAt: new Date().toISOString(), idempotencyKey }, item);
   if (online) {
     try { await flush(items); }
@@ -57,7 +58,7 @@ async function flushPending(items: Item[]): Promise<number> {
     // Persist the exact original request context before sending. Retries must
     // not pick up a different day, carry setting, timestamp or successor ID.
     const pending = {
-      ...entry, item, idempotencyKey: entry.idempotencyKey ?? crypto.randomUUID(),
+      ...entry, item, idempotencyKey: entry.idempotencyKey ?? personaRandomUUID(),
       state: 'PENDING' as const, reason: undefined,
     };
     if (!await updatePendingOutcome(entry, pending)) continue;

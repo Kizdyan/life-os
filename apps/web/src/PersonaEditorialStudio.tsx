@@ -1,3 +1,4 @@
+import {personaRandomUUID} from './personaBrowserIntegrity';
 import React,{useEffect,useRef,useState} from 'react';
 import {libraryBackground,isGeneratedBackgroundRef} from './personaEditorialBackgrounds';
 import {editorialHierarchyLayout} from './personaEditorialTypography';
@@ -24,13 +25,14 @@ import {
  buildSinglePublicationZip,buildAllPublicationZip,publicationFilename,
  UNAPPROVED_PUBLICATION_MESSAGE,UNAPPROVED_DESIGN_MESSAGE,type PublicationCarouselId
 } from './personaEditorialPublish';
-import {importResearchCarousel,RESEARCH_CAROUSEL_EXAMPLE,RESEARCH_PROMPT} from './personaResearchCarousel';
+import {importFreshResearchCarousel,RESEARCH_CAROUSEL_EXAMPLE,RESEARCH_PROMPT} from './personaResearchCarousel';
+import {prepareProductionHandoff} from './personaProductionHandoff';
 import {personaWorkerUrl} from './personaWorkerUrl';
 import {carouselReviewInput,currentCarouselReview,validateCarouselReviewReceipt,independentEditorialGate} from './personaCarouselIndependentReview';
 import {generateMissingAutonomousBackgrounds,missingAutonomousBackgrounds} from './personaCarouselImageBatch';
 import {JAWS_BRAND_TRIAL_ID,createJawsBrandTrial} from './personaJawsBrandTrial';
 import PersonaBrandTrialPreview from './PersonaBrandTrialPreview';
-import PersonaCarouselVisualReview from './PersonaCarouselVisualReview';
+import PersonaCarouselVisualReview from './PersonaCarouselVisualReview.tsx';
 import {applyCreativeStyle,loadCreativeStyle,rememberCreativeStyle} from './personaCreativeMemory';
 import {importAboutMeDraft} from './personaAboutMe';
 import PersonaRuntimeStatus from './PersonaRuntimeStatus';
@@ -47,6 +49,7 @@ const visualLabels:{id:EditorialPreset;name:string}[]=[
  {id:'chocolate-graphite',name:'Шоколад / графит'}
 ];
 const status=(post:EditorialPost)=>editorialStageLabel(post);
+const productionStageLabels:Record<string,string>={LOCALIZED_TITLE_SOURCE_RECHECK:'Пять слайдов собраны · русское название требует проверки источника',INDEPENDENT_NEEDS_REVISION:'Есть независимые редакционные замечания · нужна доработка',AWAITING_AUTHOR_REVIEW:'Пять слайдов готовы · ожидают решения автора',EXPORT_COMPLETE_NEEDS_REVISION:'Экспорт готов · есть замечания',EXPORT_FAILED:'Черновик сохранён · экспорт прерван',EXPORT_EVIDENCE_INCOMPLETE:'Черновик сохранён · комплект экспорта требует проверки',SUPERSEDED_BY_CORRECTION:'Исходный черновик сохранён · есть исправленная редакция'};
 const CHECKLIST_TEXT=[
  'Каждый слайд читается за ≤4 секунды на телефоне при 1080×1350.',
  'Первый слайд создаёт вопрос или напряжение, а не резюмирует тему.',
@@ -132,6 +135,18 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
  }
  const [kind,setKind]=useState<PostKind>('carousel');
  const [researchJson,setResearchJson]=useState('');
+ const [productionResults,setProductionResults]=useState<unknown[]>([]),[productionMessage,setProductionMessage]=useState('');
+ async function loadProductionResults(){
+  try{const signal=AbortSignal.timeout(10000),h=await fetch(personaWorkerUrl+'/health',{signal}).then(r=>r.json());
+   const r=await fetch(personaWorkerUrl+'/editorial-production',{headers:{'X-Persona-Worker-Token':h.token},signal});if(!r.ok)throw Error('Результаты производства недоступны');const data=await r.json();
+   if(data.version!==1||!Array.isArray(data.items))throw Error('Неверный формат производственного архива');setProductionResults(data.items);
+   setProductionMessage(data.status==='NOT_CONFIGURED'?'Папка результатов производства не подключена к Worker.':data.items.length?'Доступны результаты. Проверка источников и утверждение остаются за автором.':'Производитель пока не сохранил завершённую карусель. Новая генерация не запускалась.');
+  }catch(e){setProductionMessage((e as Error).message)}
+ }
+ async function openProductionResult(raw:unknown){
+  try{const ready=await prepareProductionHandoff(raw);const existing=loadEditorialStore(localStorage).posts.find(p=>p.id===ready.id);if(!existing)onCreate(ready);onSelect(ready.id)}
+  catch(e){setProductionMessage('Нужна доработка производственного результата: '+(e as Error).message)}
+ }
  const [researchTheme,setResearchTheme]=useState('');
  const [researchBusy,setResearchBusy]=useState(false);
  const researchInFlight=useRef(false);
@@ -153,7 +168,7 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
  async function prepareAboutMeDraft(){
   if(aboutMeBusy.current)return;aboutMeBusy.current=true;setBusy(true);setError('');
   try{
-   const id='about-me-'+crypto.randomUUID(),r=await importAboutMeDraft(id,setAboutMeStatus);
+   const id='about-me-'+personaRandomUUID(),r=await importAboutMeDraft(id,setAboutMeStatus);
    if(!mounted.current)return;
    onCreate(r.post);onSelect(id);setArchiveRefresh(n=>n+1);
    setAboutMeStatus('Использовано оценок: '+r.scoresReused+'. Новый черновик; отсутствуют категории: '+(r.missingCategories.join(', ')||'нет')+'. Ошибок импорта: '+r.errors.length+'.');
@@ -251,7 +266,7 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
  function importResearch(){
   try{
    const id='editorial-research-'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
-   const created=importResearchCarousel(id,researchJson);
+   const created=importFreshResearchCarousel(id,researchJson);
    onCreate(applyCreativeStyle(created,loadCreativeStyle(localStorage)));onSelect(id);setError('');setResearchJson('');
   }catch(e){setError('Импорт не выполнен: '+(e as Error).message)}
  }
@@ -282,7 +297,7 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
     throw Error('Worker не вернул исследование с источниками');
    const id='editorial-research-'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
    const receivedAt=new Date().toISOString();
-   const created=importResearchCarousel(id,JSON.stringify(data.packet),receivedAt,{mode,model:data.model,receivedAt});
+   const created=importFreshResearchCarousel(id,JSON.stringify(data.packet),receivedAt,{mode,model:data.model,receivedAt});
    onCreate(applyCreativeStyle(created,loadCreativeStyle(localStorage)));onSelect(id);setResearchTheme('');
   }catch(e){setError('Исследование не импортировано: '+(e instanceof Error?e.message:'Ошибка запроса'))}
   finally{researchInFlight.current=false;setResearchBusy(false)}
@@ -303,7 +318,7 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
    const recovering=Boolean(pending);
    if(!pending){
     if(!health.carouselResearch?.configured||!health.carouselIndependentReview?.configured)throw Error('Нужны настроенные исследователь и независимый критик');
-    pending={runId:crypto.randomUUID(),mode:'discover',history,consent:true,maxCalls:4};
+    pending={runId:personaRandomUUID(),mode:'discover',history,consent:true,maxCalls:4};
     localStorage.setItem(pendingKey,JSON.stringify(pending));
    }
    const runId=pending.runId,readOnly=recovering&&!retrySame;
@@ -318,7 +333,7 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
    if(loadEditorialStore(localStorage).posts.some(p=>p.id===id)){if(localStorage.getItem(pendingKey)===JSON.stringify(pending))localStorage.removeItem(pendingKey);if(mounted.current)onSelect(id);return}
    const receivedAt=new Date().toISOString(),draft=data.draft;
    if(draft.provider!=='perplexity'||draft.status!=='UNVERIFIED'||typeof draft.model!=='string')throw Error('Не подтверждён исследователь');
-   let created=importResearchCarousel(id,JSON.stringify(draft.packet),receivedAt,{mode:'discover',model:draft.model,receivedAt});
+   let created=importFreshResearchCarousel(id,JSON.stringify(draft.packet),receivedAt,{mode:'discover',model:draft.model,receivedAt});
    const latest=data.attempts.at(-1);
    if(latest?.report){
     const audit=await validateCarouselReviewReceipt(carouselReviewInput(created),latest.report);
@@ -422,7 +437,7 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
     ?targetId:'editorial-'+choice.kind+'-'+Date.now()+'-'+Math.random().toString(36).slice(2,7);
    const created=createEditorialFromTopic(id,choice);
    if(id.startsWith('photo-week-'))created.scheduledDate=undefined; // reserved calendar slot
-   onCreate(applyCreativeStyle(created,loadCreativeStyle(localStorage)));onSelect(id);setError('');
+   onCreate(applyCreativeStyle(created.kind==='carousel'?applyCreamEditorial(created):created,loadCreativeStyle(localStorage)));onSelect(id);setError('');
   }catch(e){setError((e as Error).message)}
  }
 
@@ -461,7 +476,7 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
 
  async function upload(file:File|null){
   if(!post||!slide||!file)return;
-  const id=post.id,revision=post.revision,slideId=slide.id,assetId='photo-'+crypto.randomUUID();
+  const id=post.id,revision=post.revision,slideId=slide.id,assetId='photo-'+personaRandomUUID();
   setBusy(true);setError('');
   try{
    await saveEditorialImage(id,assetId,file);
@@ -618,6 +633,14 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
    </article>}
    <details className="personaEditorialNote" data-testid="editorial-research-import">
     <summary><strong>Создать карусель из исследования</strong> · Perplexity / проверяемый JSON</summary>
+    <button type="button" onClick={()=>void loadProductionResults()}>Получить результаты производства</button>
+    {productionMessage&&<p role="status">{productionMessage}</p>}
+    {productionResults.map((raw,i)=>{
+     const item=raw as {id?:string;status?:string;productionStage?:string;supersededBy?:string;blockers?:string[];draft?:{draft?:{title?:string;publicationDate?:string};sourceEditorialReview?:unknown}};
+     const revised=productionResults.find(v=>(v as {id?:string;status?:string}).id===item.supersededBy&&(v as {status?:string}).status==='UNCONFIRMED');
+     const labels:Record<string,string>={CAPTION_MISSING:'Нет общей подписи',SLIDES_INCOMPLETE:'Слайды не завершены',SOURCE_REVIEW_REQUIRED:'Источники ждут вашей проверки',AUTHOR_REVIEW_REQUIRED:'Ожидает решения автора',IMAGE_ASSETS_NOT_VERIFIED:'Нет проверенного комплекта изображений',IMAGE_AUTHOR_REVIEW_REQUIRED:'Изображения ждут художественного просмотра',MUSIC_SELECTION_NOT_VERIFIED:'Музыка и права на неё не подтверждены'};
+     return <div key={item.id??i} data-handoff-id={item.id}><strong>{typeof item.draft?.draft?.title==='string'?item.draft.draft.title:'Карусель'}</strong><p>{item.status==='UNCONFIRMED'?(productionStageLabels[item.productionStage??'']??(item.draft?.sourceEditorialReview?'Текст проверен локально · экспорт не подтверждён':'Черновик · ожидает автора')):'Незавершённый результат'}{typeof item.draft?.draft?.publicationDate==='string'?' · '+item.draft.draft.publicationDate:''}</p>{item.blockers?.map(code=><p key={code}>{labels[code]??code}</p>)} <button type="button" disabled={item.status!=='UNCONFIRMED'} onClick={()=>void openProductionResult(raw)}>Открыть в редакторе</button>{item.supersededBy&&<button type="button" disabled={!revised} onClick={()=>void openProductionResult(revised)}>Открыть исправленную редакцию</button>}</div>;
+    })}
     <p>Новый проект в существующей редакции Persona. Источники будут помечены как непроверенные:
      одних ссылок недостаточно для публикации.</p>
     <label>Тема для поиска Perplexity
@@ -727,6 +750,9 @@ export default function PersonaEditorialStudio({posts,targetId,onCreate,onChange
      {reviewMessage&&<p role="status">{reviewMessage}</p>}
      <p>ИИ-отчёт не заменяет авторскую проверку. Неподтверждённые факты блокируют утверждение текста.</p>
     </div>}
+    {post.research.provider==='local-worker'&&<p role="status">Результат локального производства · контрольная сумма {post.research.production?.sha256.slice(0,12)}. Это неподтверждённый черновик.{!post.caption.trim()?' Общая подпись ещё не подготовлена.':''} Изображения, факты и музыка требуют отдельной проверки.</p>}
+    {post.research.provider==='local-worker'&&<p>Самопроверка одной модели не является независимой оценкой и не заменяет авторское решение.</p>}
+    {post.research.musicProposal&&<p>Предложение по музыке (права и выбор не утверждены): {post.research.musicProposal}</p>}
     {post.research.discovery&&<p role="status">Источник: Perplexity · {post.research.discovery.model} · {post.research.discovery.mode==='discover'?'самостоятельный выбор темы':'поиск заданной темы'}. Факты ещё не проверены.</p>}
     <p>Изображения и текст можно проверить до утверждения. Этот ZIP — черновик; разрешение на публикацию он не даёт.</p>
     {post.id===FRIDGE_HUM_ID&&<p>Новые иллюстрации созданы встроенным генератором Codex и импортированы в Persona. Это не кадры фильма, не копия V14 и не выполненная генерация через Worker. Источники и авторские решения требуют вашего отдельного подтверждения.</p>}

@@ -40,6 +40,13 @@ try{
  const page=await context.newPage(),errors=[];
  page.on('pageerror',error=>errors.push(error.message));
  await page.goto(origin+'/#persona',{waitUntil:'domcontentloaded'});
+ const reorderedProvenance=await page.evaluate(async()=>{
+  const producer=await import('/src/personaProductionCarousel.ts'),model=await import('/src/personaEditorialModel.ts'),media=await import('/src/personaEditorialMedia.ts');
+  const post=await producer.prepareFridgeHumCarousel(model.applyCreamEditorial(producer.createFridgeHumCarousel()));
+  post.slides=[...post.slides].reverse();
+  return (await media.editorialImageProvenance(post)).map(r=>({reused:r.v1AssetReused,mode:r.generationMode}));
+ });
+ assert.ok(reorderedProvenance.every(r=>r.reused===true&&r.mode==='external-tool-import'),'Reordering existing illustrations must not relabel them as newly generated');
  const chooser=page.getByTestId('editorial-topic-chooser');
  await chooser.waitFor({timeout:25000});
  const intake=chooser.getByTestId('editorial-research-import');
@@ -108,6 +115,13 @@ try{
  await editor.getByRole('button',{name:'Слайд 4'}).first().click();
  await archive.locator('[data-archive-key]').first().click();
  assert.equal(await editor.getByTestId('editorial-selected-photo').count(),1,'Reused source key is visible');
+ // Cream requires delivered media on EVERY slide. Reuse this explicitly synthetic
+ // test original via the existing archive picker; never permit empty production art.
+ for(const index of [1,2,5,6,7,8]){
+  await editor.getByRole('button',{name:'Слайд '+index,exact:true}).click();
+  await archive.locator('[data-archive-key]').first().click();
+ }
+ await editor.getByRole('button',{name:'Слайд 4',exact:true}).click();
  const preview=editor.getByTestId('research-exact-preview');
  await preview.waitFor({timeout:20000});
  const dimensions=await preview.evaluate(async img=>{

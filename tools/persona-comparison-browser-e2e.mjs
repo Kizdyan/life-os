@@ -98,14 +98,23 @@ try{
  const context=await browser.newContext(browserKind==='webkit'
   ?{viewport:{width:390,height:844},deviceScaleFactor:3,isMobile:true,hasTouch:true,acceptDownloads:true}
   :{viewport:{width:1280,height:860},acceptDownloads:true});
+ // This acceptance imports real FFmpeg files locally; it intentionally starts
+ // no Media Worker or model. Make its optional health dependency deterministic
+ // instead of depending on WebKit's closed-port/CORS diagnostic timing.
+ const unavailableWorker=async ctx=>ctx.route('http://127.0.0.1:47832/health',route=>route.fulfill({
+  status:503,headers:{'Access-Control-Allow-Origin':new URL(baseUrl).origin,'Content-Type':'application/json','Cache-Control':'no-store'},
+  body:JSON.stringify({error:'worker_unavailable_in_local_import_fixture'})
+ }));
+ await unavailableWorker(context);
  // Independent shoot-first journey: a real seven-shot plan appears without
  // requiring video color QC, and manual take marks survive reload.
  const shootContext=await browser.newContext({viewport:{width:390,height:844}});
+ await unavailableWorker(shootContext);
  try{
   const shootPage=await shootContext.newPage();
   shootPage.on('pageerror',error=>summary.errors.push('shoot-first: '+error.message));
   await shootPage.goto(baseUrl+'/#persona',{waitUntil:'domcontentloaded',timeout:45000});
-  await shootPage.locator('details.personaCreativeAdvanced > summary').first().click();
+  await shootPage.getByText('Advanced (Для разработчика) · другие инструменты и архив',{exact:true}).click();
   await shootPage.getByRole('button',{name:/Актёр \+ композитор/}).click();
   const board=shootPage.getByRole('region',{name:'Снять ролик сейчас'});
   await board.waitFor({state:'visible',timeout:15000});
@@ -130,6 +139,7 @@ try{
  // This does not claim CI ran a real Ollama model. That smoke test must run
  // on the user's own Windows setup with a loaded model.
  const aiContext=await browser.newContext({viewport:{width:390,height:844}});
+ await unavailableWorker(aiContext);
  try{
   const aiPage=await aiContext.newPage();
   aiPage.on('pageerror',error=>summary.errors.push('director-flow: '+error.message));
@@ -167,7 +177,7 @@ try{
    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(response)});
   });
   await aiPage.goto(baseUrl+'/#persona',{waitUntil:'domcontentloaded',timeout:45000});
-  await aiPage.getByRole('button',{name:/Новый Reels/}).click();
+  await aiPage.getByRole('button',{name:'+ Видео',exact:true}).click();
   // A new Reel starts at Idea: explicitly open the Shoot stage for this browser test.
   await aiPage.getByRole('navigation',{name:'Пять этапов создания Reels'})
    .getByRole('button',{name:/Съёмка/}).click();
@@ -186,9 +196,9 @@ try{
   step(browserLabel+' imports a test-only simulated AI response into the REAL canonical draft without template fallback');
  }finally{await aiContext.close()}
  page=await context.newPage();
- page.on('pageerror',error=>summary.errors.push(error.message));
+ page.on('pageerror',error=>summary.errors.push(error.stack||error.message));
  await page.goto(baseUrl+'/#persona',{waitUntil:'domcontentloaded',timeout:45000});
- await page.getByRole('button',{name:/Новый Reels/}).click();
+ await page.getByRole('button',{name:'+ Видео',exact:true}).click();
  const comparison=await openComparison(page);
  assert.equal(await comparison.count(),1,'Comparison Studio should not be duplicated in DOM');
  step('Created a Reels project and opened a single Comparison Studio panel');

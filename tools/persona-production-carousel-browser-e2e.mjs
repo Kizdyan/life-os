@@ -11,11 +11,102 @@ const revision=process.env.PERSONA_PRODUCTION_REVISION||'v1';
 assert.ok(['v1','v2a','v2b','v3'].includes(revision));
 const draftId=revision==='v3'?'carousel-fridge-hum-v3':revision==='v1'?'carousel-fridge-hum':'carousel-fridge-hum-v2'+(revision==='v2b'?'-hook-b':'');
 await mkdir(out,{recursive:true});
+let productionDate;
+if(process.env.PERSONA_PRODUCTION_HANDOFF_ID){
+ const {localDraftProblems}=await import('./persona-reference-intelligence.mjs');
+ const producer=JSON.parse(await readFile(join(out,'../draft.json'),'utf8'));
+ const evidence=JSON.parse(await readFile(join(out,'../autonomous-context.json'),'utf8'));
+ productionDate=producer.value?.draft?.publicationDate;assert.match(productionDate??'',/^\d{4}-\d{2}-\d{2}$/);assert.equal(evidence.input?.publicationDate,productionDate);
+ const problems=localDraftProblems(producer.value,'carousel',evidence);
+ await writeFile(join(out,'source-copy-validation.json'),JSON.stringify({problems,authorApproved:false},null,2)+'\n');
+ assert.deepEqual(problems,[],'Producer copy requires source/typography correction before Canvas export');
+ // A completed legacy image-only editor reply may contain unrelated text drift.
+ // Check its actual bound critic feedback before spending another Canvas/vision run.
+ try{
+  const checkpoint=JSON.parse(await readFile(join(out,'../writer-checkpoint.json'),'utf8'));
+  let feedback;try{feedback=JSON.parse(await readFile(join(checkpoint.directory,'visual-editorial-feedback.json'),'utf8'))}catch(error){if(error.code!=='ENOENT')throw error}
+  if(feedback){
+   const raw=await readFile(join(checkpoint.directory,'draft.json'),'utf8'),digest=createHash('sha256').update(raw).digest('hex');
+   assert.equal(checkpoint.sha256,digest);assert.equal(feedback.producerSha256,digest);
+   const ownReview=JSON.parse(await readFile(join(out,'../source-editorial-review.json'),'utf8'));
+   const bound=feedback.scope==='visual-assets'?JSON.stringify({remarks:feedback.remarks,scope:feedback.scope,assetIndices:feedback.assetIndices}):JSON.stringify(feedback.remarks);
+   if(ownReview.feedbackSha256===createHash('sha256').update(bound).digest('hex')){
+    const {assertImageOnlyCorrection}=await import('./persona-carousel-visual-review.mjs');const opinions=[];for(let i=1;i<=5;i++)opinions.push(JSON.parse(await readFile(join(checkpoint.directory,'export/visual-review-'+i+'.json'),'utf8')));
+    assertImageOnlyCorrection(producer.value,JSON.parse(raw).value,opinions);
+   }
+  }
+ }catch(error){if(error.code!=='ENOENT')throw error}
+
+}
 const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});
 const hash=b=>createHash('sha256').update(b).digest('hex');
 function unzip(buf){const files=[];let at=0;while(at+30<=buf.length&&buf.readUInt32LE(at)===0x04034b50){
  const length=buf.readUInt32LE(at+18),names=buf.readUInt16LE(at+26),extra=buf.readUInt16LE(at+28),start=at+30+names+extra;
  assert.ok(start+length<=buf.length);files.push({name:buf.subarray(at+30,at+30+names).toString('utf8'),bytes:buf.subarray(start,start+length)});at=start+length;}return files;}
+// The local producer exports through the SAME editor and Canvas renderer.
+// No text, topic, composition or assets are authored by this test adapter.
+if(process.env.PERSONA_PRODUCTION_HANDOFF_ID){
+ try{
+  const id=process.env.PERSONA_PRODUCTION_HANDOFF_ID;
+  assert.match(id,/^[-A-Za-z0-9]{1,80}$/);
+  const base=new URL(process.env.PERSONA_PREVIEW_URL||'http://127.0.0.1:3000');
+  assert.ok(['127.0.0.1','localhost'].includes(base.hostname),'Local review server required');
+  const context=await browser.newContext({viewport:{width:390,height:844},acceptDownloads:true});
+  let paidRequests=0;const errors=[];
+  await context.route(/https:\/\/(api\.openai\.com|api\.perplexity\.ai|openrouter\.ai)\//,r=>{paidRequests++;return r.abort()});
+  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(base.origin+'/#persona',{waitUntil:'domcontentloaded'});
+  // Import from the Desk list; opening an archive draft asynchronously closes this list.
+  await page.getByTestId('persona-editorial-studio').waitFor();
+  const panel=page.getByTestId('editorial-research-import');await panel.locator('summary').click();
+  await panel.getByRole('button',{name:'Получить результаты производства',exact:true}).click();
+  const row=panel.locator('[data-handoff-id="'+id+'"]');await row.waitFor({timeout:20000});
+  await row.getByRole('button',{name:'Открыть в редакторе',exact:true}).click();
+  const editor=page.getByTestId('persona-editorial-studio');
+  await editor.getByTestId('editorial-post-workflow').waitFor();
+  const ready=page.waitForEvent('download',{timeout:90000});
+  await editor.getByRole('button',{name:'Скачать черновик для проверки',exact:true}).click();
+  const zip=join(out,'publication-'+productionDate.replace(/-/g,'')+'-DRAFT.zip');await(await ready).saveAs(zip);
+  const files=unzip(await readFile(zip)),pngs=files.filter(f=>/^slide-\d\d\.png$/.test(f.name));
+  assert.equal(pngs.length,5);
+  const permitted=/^(slide-\d\d\.png|caption\.txt|contact-sheet\.png|draft\.json|review-manifest\.json|research-sources\.json|image-provenance\.json|music-proposal\.txt|source-evidence\.json)$/;
+  for(const f of files){if(!permitted.test(f.name))continue;await writeFile(join(out,f.name),f.bytes)}
+  for(const p of pngs){assert.equal(p.bytes.readUInt32BE(16),1080);assert.equal(p.bytes.readUInt32BE(20),1350)}
+  const post=JSON.parse(files.find(f=>f.name==='draft.json').bytes),manifest=JSON.parse(files.find(f=>f.name==='review-manifest.json').bytes);
+  assert.equal(post.research.production.id,id);assert.equal(post.scheduledDate,productionDate);
+  assert.equal(post.compositionPreset,'cream-editorial-v1');assert.equal(manifest.publicationAllowed,false);
+  for(const key of ['topic','content','design','textApproved','designApproved'])assert.ok(post.approvals[key]===false||post.approvals[key]===undefined);
+  assert.ok((post.approvals.checklist??[]).every(v=>v===false));
+  assert.ok(post.research.sourceItems.every(x=>!x.reviewed));
+  for(const name of ['caption.txt','contact-sheet.png','research-sources.json','image-provenance.json','music-proposal.txt'])assert.ok(files.find(f=>f.name===name)?.bytes.length,name);
+  for(let i=0;i<pngs.length;i++){
+   await editor.getByRole('button',{name:'Проверить слайд '+(i+1),exact:true}).click();
+   await page.waitForFunction(async expected=>{const img=document.querySelector('[data-testid="research-draft-preview"]');if(!img)return false;try{const b=await(await fetch(img.src)).arrayBuffer();return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b))).map(x=>x.toString(16).padStart(2,'0')).join('')===expected}catch{return false}},hash(pngs[i].bytes),{timeout:20000});
+   await page.getByTestId('research-draft-preview').screenshot({path:join(out,'mobile-slide-0'+(i+1)+'.png')});
+  }
+  assert.equal(paidRequests,0);assert.deepEqual(errors,[]);
+  const mobile=await page.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:innerWidth}));
+  assert.ok(mobile.width<=mobile.viewport+2,JSON.stringify(mobile));
+  await page.screenshot({path:join(out,'mobile-persona-draft.png'),fullPage:true});
+  await writeFile(join(out,'browser-QA.json'),JSON.stringify({handoffId:id,publicationDate:productionDate,slides:5,pngSize:'1080x1350',previewMatchesExport:true,paidRequests,authorApprovalsUnchanged:true,publicationBlocked:true,mobile,sha256:pngs.map(f=>({file:f.name,sha256:hash(f.bytes)}))},null,2)+'\n');
+  // Use Persona's existing real-PNG critic with the author's actual reference bank.
+  if(process.env.PERSONA_PRODUCTION_VISUAL_REVIEW==='1'){
+  const {reviewCarouselVisualCached}=await import('./persona-carousel-visual-review.mjs');
+  const {referenceProviderOptions}=await import('./persona-reference-intelligence.mjs');
+  let previousExport;try{previousExport=join(JSON.parse(await readFile(join(out,'../writer-checkpoint.json'),'utf8')).directory,'export')}catch(error){if(error.code!=='ENOENT')throw error}
+  const opinions=[];
+  try{
+   for(let i=0;i<pngs.length;i++){
+    opinions.push(await reviewCarouselVisualCached({cacheFile:join(out,'visual-review-'+(i+1)+'.json'),reuseFrom:previousExport?join(previousExport,'visual-review-'+(i+1)+'.json'):undefined,request:{topic:post.topic,text:post.slides[i].text,index:i+1,total:pngs.length,png:pngs[i].bytes.toString('base64'),sha256:hash(pngs[i].bytes),styleContract:'cream-editorial-v1'},model:process.env.PERSONA_CAROUSEL_VISION_MODEL,referenceCache:process.env.PERSONA_YANDEX_CACHE_DIR,localInference:referenceProviderOptions()}));
+    await writeFile(join(out,'visual-review-progress.json'),JSON.stringify({completed:opinions.length,total:pngs.length,approved:false,published:false},null,2)+'\n');
+   }
+  }catch(error){await writeFile(join(out,'visual-review-summary.json'),JSON.stringify({status:'BLOCKED',slidesReviewed:opinions.length,error:error.message,approved:false,published:false},null,2)+'\n');throw error}
+  await writeFile(join(out,'visual-review-summary.json'),JSON.stringify({status:opinions.some(o=>o.status==='REVISION_SUGGESTED')?'NEEDS_REVISION':'AUTHOR_REVIEW_REQUIRED',slidesReviewed:opinions.length,approved:false,published:false},null,2)+'\n');
+  }
+  await context.close();console.log('PERSONA_AUTONOMOUS_EXPORT_PASS');
+ }finally{await browser.close()}
+ process.exit(0);
+}
 try{
  const context=await browser.newContext({viewport:{width:390,height:844},acceptDownloads:true});
  let paidRequests=0;

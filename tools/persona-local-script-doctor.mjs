@@ -1,3 +1,4 @@
+import {boundedLocalRequest} from './persona-reference-intelligence.mjs';
 /** Local-only two-pass editorial review and targeted rewrite for existing Persona ScenarioScript.
  * No cloud, downloads, publication, automatic approval or source mutation.
  */
@@ -130,7 +131,7 @@ function verifyDiagnosis(value,task){
  return {storyMap,findings,editorialSummary:text(value.summary??value.editorialSummary,'summary',1200)};
 }
 
-export async function runLocalScriptDoctor(raw,{model=DEFAULT_MODEL,endpoint='http://127.0.0.1:11434/',fetchImpl=fetch,onStage,timeoutMs=240000,resumeDiagnosis}={}){
+export async function runLocalScriptDoctor(raw,{model=DEFAULT_MODEL,endpoint='http://127.0.0.1:11434/',fetchImpl=boundedLocalRequest,onStage,timeoutMs=240000,resumeDiagnosis}={}){
  if(!Number.isInteger(timeoutMs)||timeoutMs<10_000||timeoutMs>600_000)throw Error('Invalid local Doctor timeout');
  const task=validateDoctorTask(raw),url=loopback(endpoint),name=modelName(model);
  const tags=await fetchImpl(new URL('/api/tags',url),{signal:AbortSignal.timeout(12000)});

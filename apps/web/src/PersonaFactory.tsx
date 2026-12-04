@@ -1,3 +1,4 @@
+import {personaRandomUUID} from './personaBrowserIntegrity';
 import {PersonaManualScript} from './PersonaManualScript';
 import React from 'react';
 import {strategySnapshot} from '../../../packages/core/src/persona-strategy.mjs';
@@ -13,7 +14,7 @@ import PersonaEditorialStudio from './PersonaEditorialStudio';
 import PersonaReferenceWorkflows from './PersonaReferenceWorkflows.tsx';
 import {generatePersonaDraftWithRealAi} from './personaScriptGeneration';
 import {
- EDITORIAL_KEY,createSeedEditorialCarousel,createResearchedEditorialPost,loadEditorialStore,saveEditorialPost,
+ EDITORIAL_KEY,createSeedEditorialCarousel,createResearchedEditorialPost,applyCreamEditorial,loadEditorialStore,saveEditorialPost,
  type EditorialPost
 } from './personaEditorialModel';
 import PersonaPreparationStudio from './PersonaPreparationStudio';
@@ -242,7 +243,7 @@ function save(key:string,value:unknown){try{localStorage.setItem(key,JSON.string
 function localIdeas(history:{title:string;status:string}[]):Idea[]{const blocked=new Set(history.filter(x=>x.status==='used'||x.status==='rejected').map(x=>x.title.toLowerCase()));const seed:[string,string,Idea['format']][]=[['Что зритель не видит за минуту до спектакля','Закулисье через один конкретный момент','carousel'],['Почему хорошая сцена начинается до выхода на сцену','Подготовка как часть профессии','reel'],['Как четыре ноты превращаются в сцену','Музыкальное зерно → драматургия → оркестр','carousel'],['Одна ошибка, которая сделала сцену сильнее','Конфликт, решение и результат','carousel'],['Что актёр делает, когда проба не получается','Честный процесс без образа успеха','carousel'],['Как рождается аранжировка','От фортепиано до готового звучания','reel'],['Что меняется после сотни проб','Наблюдение без мотивационного пафоса','short'],['Один день между театром и музыкой','Соединить две профессии одной историей','reel'],['Почему красивого кадра недостаточно','Смысл важнее визуального блеска','photo'],['Фрагмент будущего мюзикла','Тизер проекта без спойлеров','short'],['Три вещи, которые зритель не замечает','Curiosity gap + конкретные детали','carousel'],['Из заметки в готовую сцену','Показать реальный творческий pipeline','reel'],['Что происходит после «стоп, снято»','Момент, который обычно вырезают','reel'],['Как понять, что идея для поста слабая','Самопроверка автора до публикации','carousel'],['Почему я не хочу показывать только результат','Личный манифест о процессе','carousel'],['Одна репетиция, которую стоило бы увидеть зрителю','Невидимая работа перед спектаклем','reel'],['Как одна фраза меняет весь номер','Драматургия через микродеталь','carousel'],['Что показать человеку, который впервые пришёл в театр','Вход в мир через личное наблюдение','photo'],['Почему некоторые идеи лучше оставить на потом','Как работает творческий банк','carousel'],['Что реально помогает пережить провальную пробу','Практический опыт без наставничества','carousel'],['Как один предмет может рассказать о роли','Предмет как драматургический якорь','photo'],['Что остаётся после репетиции','Один честный кадр вместо отчёта','photo'],['Как понять, что сцена уже живая','Признаки, которые замечает актёр','carousel'],['Почему процесс иногда интереснее результата','История через незавершённость','carousel']];return seed.filter(x=>!blocked.has(x[0].toLowerCase())).map((x,i)=>({id:`local-${i+1}`,title:x[0],angle:x[1],format:x[2],score:96-i*2,status:'candidate',source:'editorial-bank'}))}
 async function api(payload:any){const r=await fetch('/api/persona',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data?.error||'pipeline_unavailable');return data}
 function styleClass(style:string|undefined){return style||'editorial'}
-function newProjectId(){return typeof crypto!=='undefined'&&typeof crypto.randomUUID==='function'?crypto.randomUUID():`persona-${Date.now()}-${Math.random().toString(36).slice(2)}`}
+function newProjectId(){return personaRandomUUID()}
 /** Zero-credit local startup must not make a hidden API request. */
 export function shouldRequestPersonaPlan(autoPlan:boolean){return autoPlan===true}
 function projectIdea(project:PersonaProject):Idea{return{id:project.id,title:project.title,angle:project.sourceIdea,format:project.contentType,score:0,source:'project'}}
@@ -836,7 +837,11 @@ export default function PersonaFactory(){
  if(screen==='home')return <section className="personaFactoryV2 personaMobileHome personaCreativeStudio">
   <header className="personaCreativeCompactHeader">
    <div><small>PERSONA / CREATIVE STUDIO</small><h2>Твоя мастерская</h2></div>
-   <button type="button" className="personaCreativeNew" onClick={()=>createQuickProject('reel')}>+ Новый Reels</button>
+   <div role="group" aria-label="Создать материал">
+    <button type="button" className="personaCreativeNew" onClick={()=>createQuickProject('reel')}>+ Видео</button>
+    <button type="button" className="personaCreativeNew" onClick={()=>createQuickProject('photo')}>+ Фото</button>
+    <button type="button" className="personaCreativeNew" onClick={()=>document.getElementById('persona-editorial-studio')?.scrollIntoView({behavior:'smooth',block:'start'})}>Карусель</button>
+   </div>
   </header>
   <PersonaWeeklyContentCalendar videos={projects} editorialPosts={editorialPosts} onStartVideo={projectId=>{
    const target=projects.find(project=>project.id===projectId&&project.contentType==='reel');
@@ -849,6 +854,7 @@ export default function PersonaFactory(){
     onCreate={saveEditorial} onChange={saveEditorial} onSelect={openEditorial}
     onClose={()=>setEditorialTargetId(null)}/>
   </div>
+  <details className="personaCreativeAdvanced"><summary>Дополнительные инструменты · референсы и быстрый монтаж</summary>
   <PersonaReferenceWorkflows
    videos={projects.filter(p=>p.contentType==='reel').map(p=>({id:p.id,title:p.title}))}
    onCreateCarouselDraft={(title,angle,aiDraft)=>{
@@ -856,7 +862,7 @@ export default function PersonaFactory(){
      const id='editorial-research-'+Date.now()+'-'+Math.random().toString(36).slice(2,7);
      // The full research notes remain in the backed-up Reference Lab;
      // Editorial Desk stores a concise (500-char) production goal.
-     const post=createResearchedEditorialPost(id,title,angle.slice(0,500),aiDraft);
+     const post=applyCreamEditorial(createResearchedEditorialPost(id,title,angle.slice(0,500),aiDraft));
      saveEditorial(post);openEditorial(id);
     }catch(error){setEditorialError('Новый редакционный черновик не создан: '+String((error as Error).message||error))}
    }}
@@ -864,6 +870,7 @@ export default function PersonaFactory(){
     select({id:'research-reel-'+Date.now(),title,angle,format:'reel',score:0});
    }}/>
   <PersonaQuickAutoRender/>
+  </details>
   <details className="personaBackupDisclosure"><summary>Сохранность контента · резервная копия</summary><DataPortability/></details>
   <section className="personaCreativeProjectsHome" aria-label="Мои проекты">
    <div className="personaCreativeSectionHead"><div><h3>Мои проекты</h3></div>
@@ -912,7 +919,7 @@ export default function PersonaFactory(){
     <button type="button" aria-pressed={workspaceStep==='review'} onClick={()=>{if(canLeaveGuide())setWorkspaceStep('review')}}>Проверить результат</button>
     <button type="button" aria-pressed={workspaceStep==='export'} onClick={()=>{if(canLeaveGuide())setWorkspaceStep('export')}}>Скачать MP4</button>
    </div>}
-  {!chosen&&<section className="personaQuickStart" aria-label="Быстрый старт Persona"><h3>Быстрый старт</h3><div className="personaQuickStartGrid">{(['reel','photo','carousel'] as const).map(format=><button key={format} type="button" onClick={()=>select({id:crypto.randomUUID(),title:format==='reel'?'Новый Reels':format==='photo'?'Новое фото':'Новая карусель',angle:'Создать материал из собственных исходников',format,score:0,source:'quick-start'})}>{format==='reel'?'Создать Reels':format==='photo'?'Обработать фото':'Создать карусель'}</button>)}</div><p>Экспорт MP4 с телефона пока не подключён.</p></section>}
+  {!chosen&&<section className="personaQuickStart" aria-label="Быстрый старт Persona"><h3>Быстрый старт</h3><div className="personaQuickStartGrid">{(['reel','photo','carousel'] as const).map(format=><button key={format} type="button" onClick={()=>select({id:personaRandomUUID(),title:format==='reel'?'Новый Reels':format==='photo'?'Новое фото':'Новая карусель',angle:'Создать материал из собственных исходников',format,score:0,source:'quick-start'})}>{format==='reel'?'Создать Reels':format==='photo'?'Обработать фото':'Создать карусель'}</button>)}</div><p>Экспорт MP4 с телефона пока не подключён.</p></section>}
   <details className="personaDeveloperDisclosure"><summary>Advanced / Для разработчика</summary><PersonaCloudPanel/><PersonaEditorialCalendar onSelectSlot={slot=>{select({id:slot.slotId,title:slot.notes||slot.purpose,angle:slot.notes||slot.purpose,format:slot.format as Idea['format'],score:0,source:'editorial-calendar'})}}/>
   {chosen&&<details className="personaCreativeAdvanced"><summary>Импорт технического JSON-брифа</summary><label className="briefImport"><span>Импортировать съёмочный бриф JSON</span><input type="file" accept=".json,application/json" aria-label="Импортировать съёмочный бриф JSON" onChange={e=>{void importProductionBrief(e.target.files?.[0]);e.target.value=''}}/><small>Файл проверяется до сохранения и не может перенести утверждение.</small></label></details>}
   </details>
@@ -954,7 +961,7 @@ export default function PersonaFactory(){
   {chosen&&!production?.materials.productionBrief?.manualSource&&(workspaceStep==='assets'||(!draft&&workspaceStep==='idea'))&&<div className="captureCard"><small>{chosen.source==='user'?'СОБСТВЕННАЯ ИДЕЯ':chosen.source==='project'?'СОХРАНЁННЫЙ ПРОЕКТ':contentTypeLabel(chosen.format)}</small><h3>{chosen.title}</h3><p>{chosen.angle}</p>{workspaceStep==='assets'&&chosen.format!=='carousel'&&<label className="assetDrop">{asset?(assetIsVideo?<video src={asset} controls preload="metadata" style={{width:'100%',maxHeight:280}}/>:<img src={asset} alt="Исходник"/>):<><b>Добавь исходник</b><span>Файл остаётся в браузере и не отправляется на сервер.</span></>}<input type="file" accept={chosen.format==='photo'?'image/*':'video/*,image/*'} onChange={onAsset}/></label>}<div className="actions"><button className="ghost" onClick={()=>{setChosen(null);setStage('strategy')}}>Другая идея</button><button className="ghost" onClick={()=>createProductionBrief()}>Создать съёмочный бриф</button><button className="primary" disabled={working} onClick={()=>void generate()}>{working?'Собираю…':chosen.format==='carousel'?'Подготовить карусель':'Подготовить сценарий'}</button></div>{mediaProbe&&<div className="status" aria-label="Параметры исходника"><b>Файл:</b> {mediaProbe.name} · {(mediaProbe.bytes/1024/1024).toFixed(2)} МБ · {mediaProbe.mime||'тип неизвестен'}{mediaProbe.width&&mediaProbe.height?` · ${mediaProbe.width}×${mediaProbe.height}`:''}{mediaProbe.durationSec!==undefined?` · ${mediaProbe.durationSec.toFixed(1)} сек.`:''}{mediaProbe.error?` · ${mediaProbe.error}`:''}<p>FPS, качество звука, цвет и содержание пока не измерены. Исходник не загружен на сервер.</p></div>}{status&&<div className="status">{status}</div>}</div>}
   {chosen&&activeProjectId&&workspaceStep==='script'&&<PersonaScenarioWorkspace key={`scenario-workspace:${personaScenarioWorkspaceMountKey(activeProjectId,scenarioWorkspace)}`} project={projects.find(project=>project.id===activeProjectId)??createPersonaProject({id:activeProjectId,title:chosen.title,contentType:chosen.format as PersonaContentType,sourceIdea:chosen.angle,now:new Date().toISOString()})} workspace={scenarioWorkspace} sourceBrief={production?.materials.productionBrief} creativeProfile={{priorities:['смысловые склейки','естественный голос','актёрские паузы'],constraints:['не менять внешность','не выдавать метаданные за просмотр','не копировать чужой сценарий']}} onChange={persistScenarioWorkspace} onCreateBrief={input=>createScenarioProductionBrief(input)} onStrategyAnalyzed={persistStrategyAudit}/>}
   {chosen&&(['reel','short','story'] as const).includes(chosen.format as 'reel'|'short'|'story')&&workspaceStep==='edit'&&<PersonaQuickAutoRender/>}
-  {chosen?.format==='photo'&&workspaceStep==='edit'&&<PersonaPhotoEditor/>}
+  {chosen?.format==='photo'&&(['assets','edit','review','export'] as const).includes(workspaceStep as 'assets'|'edit'|'review'|'export')&&<PersonaPhotoEditor key={chosen.id} stage={workspaceStep as 'assets'|'edit'|'review'|'export'}/>}
   {chosen?.format==='carousel'&&workspaceStep==='edit'&&<PersonaCarouselEditor key={chosen.id} title={chosen.title} initialSlides={draft?.slides}/>}
   {chosen&&workspaceStep==='edit'&&(['reel','short','story'] as const).includes(chosen.format as 'reel'|'short'|'story')&&<details className="personaDeveloperDisclosure"><summary>Advanced (Для разработчика) · Редактор таймлайна</summary><PersonaVideoTimeline key={`video-timeline:${activeProjectId??chosen.id}`} projectId={activeProjectId??chosen.id} initialTimeline={timeline} onTimelineChange={setTimeline}/></details>}
   {production&&(workspaceStep==='script'||workspaceStep==='review')&&<PersonaProductionBriefPanel key={`production-brief:${activeProjectId??'legacy'}`} projectId={activeProjectId??'legacy'} pipeline={production} editor={productionEditor} comment={productionComment} factsChecked={productionFactsChecked} onEditorChange={setProductionEditor} onCommentChange={setProductionComment} onFactsCheckedChange={setProductionFactsChecked} onDecision={decideProduction} onRebuild={()=>createProductionBrief(chosen,production.input.idea.angle)} onAngleChange={updateProductionAngle} onBriefChange={reviseProductionBrief}/>}

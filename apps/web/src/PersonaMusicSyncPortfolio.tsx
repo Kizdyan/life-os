@@ -1,3 +1,4 @@
+import {personaRandomUUID} from './personaBrowserIntegrity';
 import React,{useEffect,useState} from 'react';
 import {deleteMusicSyncTrack,listMusicSyncTracks,makeMusicSyncPack,saveMusicSyncTrack,type MusicRightsStatus,type MusicSyncTrack} from './personaMusicSyncDb';
 import {visualIdentityConfig} from '../../../packages/core/src/persona-arsenal.mjs';
@@ -33,7 +34,7 @@ export default function PersonaMusicSyncPortfolio({onBack}:{onBack:()=>void}){
    const total=Number(minutes)*60+Number(seconds);
    if(!Number.isSafeInteger(total)||total<1||total>14400)throw Error('Длительность: от 1 секунды до 240 минут');
    const now=new Date().toISOString();
-   const track:MusicSyncTrack={version:1,id:'track-'+crypto.randomUUID(),title,genre,mood,
+   const track:MusicSyncTrack={version:1,id:'track-'+personaRandomUUID(),title,genre,mood,
     durationSec:total,stems,rightsOwner,rightsStatus,trackUrl,createdAt:now,updatedAt:now};
    await saveMusicSyncTrack(track);
    setTracks(await listMusicSyncTracks());setTitle('');setMood('');setTrackUrl('');

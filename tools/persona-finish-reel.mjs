@@ -12,6 +12,7 @@ import {basename,dirname,extname,isAbsolute,join,relative,resolve,sep} from 'nod
 import {fileURLToPath} from 'node:url';
 import {validateDraftQa} from './persona-first-reel-runner.mjs';
 import {analyzePersonaVideoQuality} from './persona-video-quality.mjs';
+import {cachedFfmpegStage,cachedFfprobe,cachedMp4} from './persona-stage-cache.mjs';
 
 const toolHome=dirname(fileURLToPath(import.meta.url));
 const fail=message=>{throw Error('Persona finish: '+message)};
@@ -89,7 +90,7 @@ function run(bin,args,options={}){
   child.stderr.on('data',data=>{stderr=(stderr+data).slice(-10000)});
   child.on('error',error=>{if(!done){done=true;clearTimeout(timer);bad(error)}});
   child.on('close',code=>{if(done)return;done=true;clearTimeout(timer);
-   code===0?ok(stdout):bad(Error('Process '+basename(bin)+' exited '+code+': '+stderr.slice(-4000)))});
+   code===0?ok(options.captureStderr?stderr:stdout):bad(Error('Process '+basename(bin)+' exited '+code+': '+stderr.slice(-4000)))});
  });
 }
 export async function preflightFinish({draftDir,optionsPath,outputDir,ffmpegDir}={}){
@@ -244,9 +245,62 @@ export async function finishPersonaReel({draftDir,optionsPath,outputDir,ffmpegDi
   throw error;
  }
 }
+export function parseLoudnormMeasurement(log){
+ const match=String(log).match(/\{\s*"input_i"[\s\S]*?\}/g)?.at(-1);if(!match)fail('Missing loudness measurement');
+ const raw=JSON.parse(match),value={};for(const key of ['input_i','input_tp','input_lra','input_thresh','target_offset']){value[key]=Number(raw[key]);if(!Number.isFinite(value[key]))fail('Loudness must be finite; silence cannot be normalized')}
+ return value;
+}
+export function audioOnlyRenderParameters(m,preFilter=''){
+ if(!m||['input_i','input_tp','input_lra','input_thresh','target_offset'].some(k=>!Number.isFinite(m[k])))fail('Invalid audio render measurement');
+ return {filter:(preFilter?preFilter+',':'')+'loudnorm=I=-14:TP=-2:LRA=11:measured_I='+m.input_i+':measured_TP='+m.input_tp+':measured_LRA='+m.input_lra+':measured_thresh='+m.input_thresh+':offset='+m.target_offset+':linear=true',videoCodec:'copy',audioCodec:'aac',audioBitrate:'192k',sampleRate:48000};
+}
+/** Audio-only finishing of a SHA-verified existing render. Never burns or
+ * approves captions; encoded video packets, sources and old QA stay intact. */
+export async function normalizeExistingReelAudio({sourcePath,evidencePath,outputDir,ffmpegDir}={}){
+ if(![sourcePath,evidencePath,outputDir].every(p=>typeof p==='string'&&p.trim()))fail('Audio normalization needs source, evidence and NEW output directory');
+ const source=await realpath(sourcePath),evidence=await readJson(evidencePath),sourceSha256=await sha256(source),output=resolve(outputDir);
+ if(extname(source).toLowerCase()!=='.mp4'||!isHash(evidence.video?.sha256)||sourceSha256!==evidence.video.sha256||await realpath(evidence.video.path)!==source)fail('Source does not match preserved video evidence');
+ if(await realpath(dirname(output))!==dirname(output))fail('Audio output parent must be a real directory');
+ await access(output).then(()=>fail('Audio output already exists'),e=>{if(e.code!=='ENOENT')throw e});
+ const env=envWithMediaTools(ffmpegDir),target={integratedLufs:-14,truePeakDbTP:-2,lra:11};
+ const sourceProbe=await cachedFfprobe(source,{env,run:(bin,args)=>run(bin,args,{env})});
+ if(sourceProbe.streams?.length!==2||sourceProbe.streams.filter(s=>s.codec_type==='video').length!==1||sourceProbe.streams.filter(s=>s.codec_type==='audio').length!==1)fail('Audio-only finishing requires exactly one video and one audio stream; additional tracks must be preserved separately');
+ if(!Number.isFinite(Number(sourceProbe.format?.duration))||Number(sourceProbe.format.duration)<.25||Number(sourceProbe.format.duration)>900)fail('Audio finishing supports .25 to 900 seconds');
+ const measure=async(path,preFilter='')=>cachedFfmpegStage(path,'reel_loudnorm_measure_v1',{...target,preFilter},async()=>parseLoudnormMeasurement(await run('ffmpeg',['-hide_banner','-nostdin','-i',path,'-vn','-af',(preFilter?preFilter+',':'')+'loudnorm=I=-14:TP=-2:LRA=11:print_format=json','-f','null','-'],{env,captureStderr:true})),{env});
+ const rawBefore=await measure(source),preFilter=rawBefore.value.input_tp-rawBefore.value.input_i>20?'acompressor=threshold=0.04:ratio=6:attack=1:release=120:detection=peak':'';
+ const before=preFilter?await measure(source,preFilter):rawBefore;await mkdir(output,{recursive:false});
+ try{
+  const encode=(input,path,params)=>run('ffmpeg',['-hide_banner','-nostdin','-loglevel','error','-n','-i',input,'-map','0:v:0','-map','0:a:0','-c:v',params.videoCodec,'-af',params.filter,'-c:a',params.audioCodec,'-b:a',params.audioBitrate,'-ar',String(params.sampleRate),'-movflags','+faststart',path],{env});
+  let movie=join(output,'PERSONA_REEL_AUDIO_REVIEW.mp4');const params=audioOnlyRenderParameters(before.value,preFilter);
+  const baseCache=await cachedMp4({path:movie,sourceSha:sourceSha256,params,env,operation:'reel_audio_base_v1',render:()=>encode(source,movie,params)});
+  const packetHash=async path=>(await run('ffmpeg',['-v','error','-i',path,'-map','0:v:0','-c:v','copy','-f','hash','-hash','sha256','-'],{env})).trim();
+  const originalVideoHash=await packetHash(source);let videoHash=await packetHash(movie);if(originalVideoHash!==videoHash)fail('Encoded video packets changed');
+  let after=await measure(movie),correctionAttempts=0,calibrationCache=null;const meetsTarget=m=>Math.abs(m.input_i-target.integratedLufs)<=.7&&m.input_tp<=-1;
+  await writeFile(join(output,'AUDIO-MEASUREMENTS.json'),JSON.stringify({before:rawBefore.value,leveledInput:before.value,compressionApplied:Boolean(preFilter),after:after.value,target,sourceStreams:sourceProbe.streams.map(s=>({index:s.index,type:s.codec_type,codec:s.codec_name})),videoPacketsUnchanged:true,publicationApproved:false},null,2),{flag:'wx'});
+  if(!meetsTarget(after.value)){
+   // One measured corrective stage, never an unbounded retry of the full job.
+   const base=movie,baseSha=await sha256(base),calibration=audioOnlyRenderParameters(after.value);movie=join(output,'PERSONA_REEL_AUDIO_REVIEW_CALIBRATED.mp4');
+   calibrationCache=await cachedMp4({path:movie,sourceSha:baseSha,params:calibration,env,operation:'reel_audio_calibration_v1',render:()=>encode(base,movie,calibration)});correctionAttempts=1;
+   after=await measure(movie);videoHash=await packetHash(movie);if(videoHash!==originalVideoHash)fail('Calibrated video packets changed');
+   await writeFile(join(output,'AUDIO-CALIBRATION-MEASUREMENTS.json'),JSON.stringify({sourceSha256,baseSha256:baseSha,after:after.value,correctionAttempts,publicationApproved:false},null,2),{flag:'wx'});
+  }
+  const probe=await cachedFfprobe(movie,{env,run:(bin,args)=>run(bin,args,{env})});
+  if(!probe.streams?.some(s=>s.codec_type==='video')||!probe.streams?.some(s=>s.codec_type==='audio'))fail('Audio-normalized output needs both streams');
+  if(Number.isFinite(evidence.video.durationSec)&&Math.abs(Number(probe.format?.duration)-evidence.video.durationSec)>.05)fail('Output duration changed');
+  if(Math.abs(after.value.input_i-target.integratedLufs)>.7||after.value.input_tp>-1)fail('Output loudness outside -14 LUFS / -1 dBTP tolerance');
+  if(await sha256(source)!==sourceSha256)fail('Original render changed during audio finishing');
+  const report={version:1,kind:'persona-audio-only-finish',status:'TECHNICAL_AUDIO_PASS_AUTHOR_REVIEW_REQUIRED',source,sourceSha256,video:movie,sha256:await sha256(movie),durationSec:Number(probe.format?.duration),videoPacketsUnchanged:true,videoPacketHash:videoHash,before:rawBefore.value,leveledInput:before.value,compressionApplied:Boolean(preFilter),after:after.value,target,correctionAttempts,cache:{before:rawBefore.status,leveledInput:before.status,baseRender:baseCache,calibrationRender:calibrationCache,after:after.status,probe:'EXISTING_STAGE_CACHE'},captionsReviewed:false,captionsModified:false,musicAdded:false,publicationApproved:false,distributionAllowed:false};
+  await writeFile(join(output,'AUDIO-FINISH-RESULT.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});return report;
+ }catch(error){await writeFile(join(output,'FAILED.json'),JSON.stringify({error:error.message,originalPreserved:true,publicationApproved:false}),{flag:'wx'}).catch(()=>{});throw error}
+}
 if(process.argv[1]&&resolve(process.argv[1])===resolve(fileURLToPath(import.meta.url))){
+ if(process.argv[2]==='--normalize-audio'){
+  const [,sourcePath,evidencePath,outputDir,ffmpegDir]=process.argv.slice(2);
+  normalizeExistingReelAudio({sourcePath,evidencePath,outputDir,ffmpegDir}).then(r=>console.log(JSON.stringify(r,null,2))).catch(e=>{console.error(e.message);process.exitCode=1});
+ }else{
  const [draftDir,optionsPath,outputDir,ffmpegDir]=process.argv.slice(2);
  finishPersonaReel({draftDir,optionsPath,outputDir,ffmpegDir})
   .then(r=>console.log(JSON.stringify(r,null,2)))
   .catch(e=>{console.error(e.message);process.exitCode=1});
+ }
 }

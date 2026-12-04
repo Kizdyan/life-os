@@ -6,7 +6,7 @@ import {mkdtemp,mkdir,readFile,rm,stat,writeFile,symlink} from 'node:fs/promises
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {verifyLocalPersonaRender} from './persona-verify-render.mjs';
-import {preflightFinish,finishPersonaReel,validateReviewedSrt,validateMusicCue} from './persona-finish-reel.mjs';
+import {preflightFinish,finishPersonaReel,validateReviewedSrt,validateMusicCue,parseLoudnormMeasurement,normalizeExistingReelAudio} from './persona-finish-reel.mjs';
 
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const writeJson=(p,x)=>writeFile(p,JSON.stringify(x,null,2)+'\n');
@@ -134,4 +134,19 @@ test('real FFmpeg burned SRT + optional music + bounded grade -> new QA, origina
    optionsPath:optionsPath.replace('.json','-bad.json'),outputDir:join(root,'bad-output')}),/changed or is not/);
   await assert.rejects(()=>stat(join(root,'bad-output')),/ENOENT/);
  }finally{await rm(root,{recursive:true,force:true})}
+});
+
+test('audio normalization rejects silent or non-finite loudness evidence',()=>{
+ assert.throws(()=>parseLoudnormMeasurement('{"input_i":"-inf","input_tp":"-inf","input_lra":"0","input_thresh":"-70","target_offset":"0"}'),/finite/);
+ assert.equal(parseLoudnormMeasurement('log\n{"input_i":"-35.1","input_tp":"-25","input_lra":"1","input_thresh":"-45","target_offset":"0.1"}').input_i,-35.1);
+});
+test('audio normalization rejects changed source evidence before creating output',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'audio-normalize-evidence-'));try{const source=join(dir,'source.mp4'),evidence=join(dir,'qa.json'),out=join(dir,'output');await writeFile(source,'unchanged original');await writeJson(evidence,{video:{path:source,sha256:'a'.repeat(64)}});await assert.rejects(normalizeExistingReelAudio({sourcePath:source,evidencePath:evidence,outputDir:out}),/evidence/);await assert.rejects(stat(out),{code:'ENOENT'});assert.equal(await readFile(source,'utf8'),'unchanged original')}finally{await rm(dir,{recursive:true,force:true})}
+});
+test('audio normalization reaches target on real FFmpeg output without changing encoded video',async t=>{
+ if(spawnSync('ffmpeg',['-version'],{windowsHide:true}).status!==0){t.skip('Installed FFmpeg unavailable');return}
+ const dir=await mkdtemp(join(tmpdir(),'audio-only-ffmpeg-')),prior=process.env.PERSONA_STAGE_CACHE_DB;process.env.PERSONA_STAGE_CACHE_DB=join(dir,'stage.sqlite3');
+ try{const source=join(dir,'source.mp4'),evidence=join(dir,'qa.json');const generated=spawnSync('ffmpeg',['-v','error','-f','lavfi','-i','color=c=black:s=64x96:r=24:d=3','-f','lavfi','-i','sine=frequency=440:sample_rate=48000:duration=3','-af','volume=0.01','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac','-shortest',source],{windowsHide:true,encoding:'utf8',timeout:30000});assert.equal(generated.status,0,generated.stderr);const original=hash(await readFile(source));await writeJson(evidence,{video:{path:source,sha256:original,durationSec:3}});const result=await normalizeExistingReelAudio({sourcePath:source,evidencePath:evidence,outputDir:join(dir,'output')});assert.equal(result.videoPacketsUnchanged,true);assert.ok(Math.abs(result.after.input_i+14)<=.7);assert.ok(result.after.input_tp<=-1);assert.equal(result.publicationApproved,false);assert.equal(result.captionsReviewed,false);assert.equal(result.musicAdded,false);assert.equal(hash(await readFile(source)),original);
+ const subtitles=join(dir,'captions.srt'),withSubtitles=join(dir,'with-subtitles.mp4');await writeFile(subtitles,'1\n00:00:00,000 --> 00:00:02,000\nUnreviewed source caption.\n');const muxed=spawnSync('ffmpeg',['-v','error','-i',source,'-i',subtitles,'-map','0:v:0','-map','0:a:0','-map','1:0','-c:v','copy','-c:a','copy','-c:s','mov_text',withSubtitles],{windowsHide:true,encoding:'utf8',timeout:30000});assert.equal(muxed.status,0,muxed.stderr);const subtitleEvidence=join(dir,'subtitle-qa.json');await writeJson(subtitleEvidence,{video:{path:withSubtitles,sha256:hash(await readFile(withSubtitles))}});await assert.rejects(normalizeExistingReelAudio({sourcePath:withSubtitles,evidencePath:subtitleEvidence,outputDir:join(dir,'rejected-extra-tracks')}),/exactly one video/);await assert.rejects(stat(join(dir,'rejected-extra-tracks')),{code:'ENOENT'});
+ }finally{if(prior===undefined)delete process.env.PERSONA_STAGE_CACHE_DB;else process.env.PERSONA_STAGE_CACHE_DB=prior;await rm(dir,{recursive:true,force:true})}
 });

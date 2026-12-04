@@ -69,7 +69,7 @@ export function editorialContentHash(post:Pick<EditorialPost,'title'|'topic'|'go
   post.caption,post.preset,post.slides.map(s=>{
    const values=s.photoRef?[s.id,s.text,s.visual,s.photoDirection,s.photoRef]:[s.id,s.text,s.visual,s.photoDirection];
    const base=s.background?[...values,s.background]:values;
-   const design=s.brandTrialStyle?[...base,s.brandTrialStyle]:base;
+   const styled=s.creamPanel?[...base,s.creamPanel]:base; const design=s.brandTrialStyle?[...styled,s.brandTrialStyle]:styled;
    return s.headline!==undefined?[...design,s.kicker,s.headline,s.body,s.highlight??'','cormorant-inter-art-direction-v4']:design;
   }),...(post.research?[post.research]:[]),...(post.compositionPreset?[post.compositionPreset,
    ...(post.compositionPreset==='semantic-editorial-v1'?[SEMANTIC_COMPOSITION_VERSION,post.slides.map((_,i)=>semanticEditorialComposition(post,i)),fridgeV3Style.visuals]:post.compositionPreset==='cream-editorial-v1'?['cream-editorial-render-v1']:post.compositionPreset==='fridge-hum-v3'?[fridgeV3Style.layouts,fridgeV3Style.visuals,'literata-golos-local-v1']:[fridgeV2Style.layouts,fridgeV2Style.visuals])]:[])]));
@@ -103,6 +103,7 @@ function editorialHash(value:string):string{
 /** Content, palette and font-version fingerprint for artist visual approval. */
 export function editorialDesignHash(post:EditorialPost):string{
  return editorialHash(JSON.stringify([editorialContentHash(post),
+  ...(post.compositionPreset==='cream-editorial-v1'?['cream-editorial-render-v3-number-units']:[]),
   ...(post.id==='jaws-old-money-editorial-v1'?['old-money-local-illustration-v1']:[]),
   post.id===CAROUSEL_BASELINE_ID&&post.fontPreset==='playfair-inter'?
    'persona-baseline-artist-layout-v3-no-page-numbers':
@@ -184,10 +185,12 @@ export function validBrandTrialStyle(v:unknown):v is BrandTrialStyle{
  const allowed:Record<string,string[]>={palette:['light','dark'],layout:['image-top','image-middle','image-bottom'],font:['classic','literary'],image:['normal','smaller','larger']};
  return Object.entries(v).every(([k,x])=>Object.hasOwn(allowed,k)&&typeof x==='string'&&allowed[k].includes(x));
 }
-export type EditorialSlide={brandTrialStyle?:BrandTrialStyle;id:string;text:string;visual:SlideVisual;photoDirection:string;photoRef?:string;background?:CinematicBackground}&Partial<EditorialHierarchy>;
+export type EditorialSlide={creamPanel?:'light';brandTrialStyle?:BrandTrialStyle;id:string;text:string;visual:SlideVisual;photoDirection:string;photoRef?:string;background?:CinematicBackground}&Partial<EditorialHierarchy>;
 /** Imported research is evidence supplied by a person, not automatic fact verification. */
 export type EditorialResearch={
- provider:'manual'|'perplexity';
+ provider:'manual'|'perplexity'|'local-worker';
+ musicProposal?:string;
+ production?:{id:string;sha256:string};
  /** Optional provider receipt; presence does not establish claim accuracy. */
  discovery?:{mode:'topic'|'discover';model:string;receivedAt:string};
  independentReview?:StoredCarouselReview;
@@ -572,7 +575,8 @@ export function validatePost(post:EditorialPost):void{
   throw Error('Invalid editorial project');
  if(post.research){
   const r=post.research,ids=new Set(post.slides.map(s=>s.id));
-  if(!['manual','perplexity'].includes(r.provider)||
+  if(!['manual','perplexity','local-worker'].includes(r.provider)||
+    (r.provider==='local-worker'&&(!r.production||!/^[-a-zA-Z0-9]{1,80}$/.test(r.production.id)||!/^[a-f0-9]{64}$/.test(r.production.sha256)))||
     (r.discovery!==undefined&&(r.provider!=='perplexity'||!['topic','discover'].includes(r.discovery.mode)||
      typeof r.discovery.model!=='string'||!r.discovery.model.trim()||r.discovery.model.length>120||
      typeof r.discovery.receivedAt!=='string'||!Number.isFinite(Date.parse(r.discovery.receivedAt))))||

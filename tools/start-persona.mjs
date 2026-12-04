@@ -5,7 +5,7 @@ import {extname, join,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {build} from 'vite';
 import {createPersonaMediaWorker, parseWorkerArgs} from './persona-media-worker.mjs';
-import {RUNTIME_PROTOCOL} from './persona-runtime-status.mjs';
+import {RUNTIME_PROTOCOL,readPersonaBuildIdentity} from './persona-runtime-status.mjs';
 
 const port = 3000;
 const origin = `http://127.0.0.1:${port}`;
@@ -14,9 +14,9 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const web = join(root, 'apps', 'web');
 const mime = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
  '.css': 'text/css; charset=utf-8', '.webmanifest': 'application/manifest+json',
- '.jpg':'image/jpeg','.json':'application/json; charset=utf-8','.ttf':'font/ttf','.woff2':'font/woff2'};
+ '.jpg':'image/jpeg','.png':'image/png','.json':'application/json; charset=utf-8','.ttf':'font/ttf','.woff2':'font/woff2'};
 
-async function buildFrontend() {
+export async function buildFrontend() {
  const result = await build({root:web, configFile:false, envFile:false,
   define:{'import.meta.env.VITE_PERSONA_WORKER_BASE':JSON.stringify('/persona-worker')},
   build:{write:false,emptyOutDir:false}});
@@ -68,11 +68,16 @@ export function parseLauncherArgs(args){
  for(let i=0;i<args.length;i++){
   if(args[i]==='--no-browser'&&!parsed.noBrowser)parsed.noBrowser=true;
   else if(args[i]==='--cache'&&parsed.cache===null&&args[i+1]&&!args[i+1].startsWith('--'))parsed.cache=resolve(args[++i]);
+  else if(args[i]==='--phone-address'&&!parsed.phoneAddress&&args[i+1])parsed.phoneAddress=args[++i];
   else throw Error('Unknown or repeated launcher option');
  }
  return parsed;
 }
-export function existingWorkerCompatible(health){return health?.service==='persona-media-worker'&&health.runtimeProtocol===RUNTIME_PROTOCOL;}
+export function existingWorkerCompatible(health,expectedBuild){
+ if(health?.service!=='persona-media-worker'||health.runtimeProtocol!==RUNTIME_PROTOCOL)return false;
+ return expectedBuild===undefined||Boolean(expectedBuild.revision&&expectedBuild.dirty===false&&
+  health.build?.revision===expectedBuild.revision&&health.build.dirty===false);
+}
 async function start() {
  const options=parseLauncherArgs(process.argv.slice(2));
  process.chdir(root);
@@ -101,13 +106,15 @@ async function start() {
   if(response.ok&&response.headers.get('Content-Type')?.startsWith('application/json'))existing=await response.json();
  } catch { /* The server will bind the port below. */ }
  const running=existing?.service==='persona-media-worker';
- if(running&&!existingWorkerCompatible(existing))throw Error('An older Persona Worker is running. Stop that instance before launching this version; no processes were terminated.');
+ if(running&&!existingWorkerCompatible(existing,readPersonaBuildIdentity()))throw Error('A different or unverified Persona Worker is running. Commit local changes and restart that instance before launching this version; no processes were terminated.');
  if(running&&options.cache)throw Error('Persona is already running; restart it to apply an explicit cache override.');
+ if(running&&options.phoneAddress)throw Error('Persona is already running; phone access requires an explicit restart, no process was stopped.');
  if(!running){
   const config=parseWorkerArgs(['--port',String(port),'--output-root',outputRoot]);
   const frontend=await buildFrontend();
-  const worker=createPersonaMediaWorker({...config,frontend});
+  const worker=createPersonaMediaWorker({...config,frontend,phoneAddress:options.phoneAddress});
   await worker.start();
+  if(worker.phonePairUrl())console.log('Private phone pairing link: '+worker.phonePairUrl());
  }
  console.log('Persona: '+studio);
  if(!options.noBrowser)openBrowser();

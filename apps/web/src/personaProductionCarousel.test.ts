@@ -1,10 +1,11 @@
 import {it,expect} from 'vitest';
-import {createFridgeHumCarousel,fridgeHumSourceEvidence} from './personaProductionCarousel';
+import {createFridgeHumCarousel,fridgeHumSourceEvidence,productionBackground} from './personaProductionCarousel';
 import {editorialSourcesPass,approveEditorialStep,validatePost,reviseEditorialPost} from './personaEditorialModel';
 import {validCinematicBackground} from './personaEditorialBackgrounds';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import PersonaEditorialStudio from './PersonaEditorialStudio';
+it('production selects only existing catalog images with exact generated provenance',()=>{const b=productionBackground('editorial-test','fridge-1');expect(validCinematicBackground(b)).toBe(true);expect(b.provenance.provider).toBe('codex-imagegen');expect(b.sha256).toBe(createFridgeHumCarousel().slides[0].background?.sha256);expect(()=>productionBackground('editorial-test','../../source.jpg')).toThrow()});
 it('does not offer fields that a headline-only production composition cannot render',()=>{
  const p=approveEditorialStep(createFridgeHumCarousel(),'topic');
  const html=renderToStaticMarkup(React.createElement(PersonaEditorialStudio,{posts:[p],targetId:p.id,

@@ -1,3 +1,5 @@
+import {personaRandomUUID} from './personaBrowserIntegrity';
+import {personaSha256} from './personaBrowserIntegrity';
 import {independentEditorialGate} from './personaCarouselIndependentReview';
 import {CAROUSEL_BASELINE_ID,CAROUSEL_QUIET_HORROR_ID,editorialArchiveProvenancePass,editorialSourcesPass,validatePost,editorialContentHash,type EditorialPost,type EditorialSlide} from './personaEditorialModel';
 import '@fontsource/playfair-display/400.css';
@@ -16,7 +18,7 @@ import {inspectEditorialRenderedSlides} from './personaCarouselRenderQuality';
 import {reviewRenderedBlob,summarizeVisualPackage,type VisualOpinion} from './personaCarouselVisualReview';
 import {isLocalBrandTrialSlide} from './personaJawsBrandTrial';
 import {renderLocalBrandTrial} from './personaBrandTrialRenderer';
-import {renderCreamEditorial} from './personaCreamEditorialRenderer';
+import {renderCreamEditorial,creamEditorialRubric,measureCreamPhotoTreatment} from './personaCreamEditorialRenderer';
 import {photoDeliveryManifest} from './personaDeliveryPolicy';
 import {musicBriefRequest} from './personaMusicBrief';
 import {saveReviewArchive} from './personaReviewArchive';
@@ -239,7 +241,7 @@ async function renderSlide(post:EditorialPost,slide:EditorialSlide,index:number)
  if(post.compositionPreset==='cream-editorial-v1'){
   let blob:Blob|undefined;
   if(slide.visual==='archive-photo'){
-   if(slide.photoRef&&isGeneratedBackgroundRef(slide.photoRef))throw Error('Нельзя выдавать созданный фон за оригинал');
+   if(slide.photoRef&&isGeneratedBackgroundRef(slide.photoRef))throw Error('Image provenance: нельзя выдавать созданный фон за оригинал');
    const stored=slide.photoRef?await readEditorialImageByRef(slide.photoRef):await readEditorialImage(post.id,slide.id);
    blob=stored?.blob;
   }else if(slide.background){
@@ -247,7 +249,7 @@ async function renderSlide(post:EditorialPost,slide:EditorialSlide,index:number)
    blob=await readCinematicBackground(slide.background);
   }
   if(!blob)throw Error('Cream Editorial: нужен осмысленный визуальный материал для слайда '+(index+1));
-  return renderCreamEditorial(slide,index,blob);
+  return renderCreamEditorial(slide,index,blob,creamEditorialRubric(post.topic));
  }
  if(isLocalBrandTrialSlide(post,slide))return renderLocalBrandTrial(post,slide,index);
  if((!post.research||['cormorant-inter','literata-golos'].includes(post.fontPreset??''))&&(slide.background||slide.headline!==undefined))return renderCinematicSlide(post,slide,index);
@@ -437,13 +439,16 @@ export async function convertEditorialPhotoToJpeg(blob:Blob):Promise<Blob>{
  const image=await createImageBitmap(blob);
  try{
   if(image.width!==1080||image.height!==1350)throw Error('Неверный размер слайда: нужен 1080×1350');
-  const canvas=document.createElement('canvas');canvas.width=1080;canvas.height=1350;
+  const {width,height}=photoDeliveryManifest('tiktok');
+  const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
   const ctx=canvas.getContext('2d');if(!ctx)throw Error('Canvas недоступен');
-  ctx.fillStyle='#fff';ctx.fillRect(0,0,1080,1350);ctx.drawImage(image,0,0);
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(image,0,0,width,height);
   const result=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('JPEG не создан')),'image/jpeg',.95));
   const signature=new Uint8Array(await result.slice(0,3).arrayBuffer());
   if(result.type!=='image/jpeg'||signature[0]!==255||signature[1]!==216||signature[2]!==255)throw Error('Фактический формат не JPEG');
   if(result.size>20*1024*1024)throw Error('JPEG превышает 20 МБ');
+  const decoded=await createImageBitmap(result);
+  try{if(decoded.width!==width||decoded.height!==height||Math.max(decoded.width,decoded.height)>1080)throw Error('JPEG не соответствует лимиту доставки TikTok');}finally{decoded.close()}
   return result;
  }finally{image.close()}
 }
@@ -494,6 +499,7 @@ export async function buildEditorialReviewExport(post:EditorialPost,{sourceEvide
    authorApprovals:post.approvals,slides:images.length,width:1080,height:1350})},
   {name:'research-sources.json',data:json(post.research??null)},
   {name:'image-provenance.json',data:json(await editorialImageProvenance(post))});
+ if(post.research?.musicProposal)files.push({name:'music-proposal.txt',data:enc.encode(post.research.musicProposal)});
  const technical=post.research?.discovery?.mode==='discover'||localVisualReview?await inspectEditorialRenderedSlides(images):null;
  if(technical)files.push({name:'render-quality.json',data:json(technical)});
  let visualStatus:'BLOCKED'|'REVISION_SUGGESTED'|'AUTHOR_REVIEW_REQUIRED'='BLOCKED';
@@ -516,7 +522,7 @@ export async function buildEditorialReviewExport(post:EditorialPost,{sourceEvide
 }
 /** Evidence labels describe actual inputs; bundled photographs are never called live generation. */
 export async function editorialImageProvenance(post:EditorialPost){
- const sha=async(blob:Blob)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer()))).map(v=>v.toString(16).padStart(2,'0')).join('');
+ const sha=async(blob:Blob)=>await personaSha256(await blob.arrayBuffer());
  return Promise.all(post.slides.map(async(s,index)=>{
   const treatment=post.compositionPreset?{compositionPreset:post.compositionPreset,renderTreatment:cinematicTreatment(post,index),
    ...(post.compositionPreset==='semantic-editorial-v1'?{compositionDecision:semanticEditorialComposition(post,index)}:{})}:{};
@@ -530,9 +536,10 @@ export async function editorialImageProvenance(post:EditorialPost){
    const stored=await readEditorialImageByRef(s.background.generatedRef);
    if(!stored)throw Error('Отсутствует оригинал созданного фона');
    const digest=await sha(stored.blob);if(digest!==s.background.sha256)throw Error('SHA-256 фона изменился');
-   return {slideId:s.id,source:'provider-generated',sha256:digest,originalRef:s.background.generatedRef,...s.background.provenance,
-    generationMode:s.background.provenance?.provider==='codex-imagegen'?'external-tool-import':s.background.provenance?'worker-api':'legacy-metadata-incomplete',
-    ...treatment,...(post.compositionPreset?{v1AssetReused:digest===fridgeV1Images[index]?.sha256&&s.background.provenance?.provider==='codex-imagegen'}:{})};
+   return {slideId:s.id,source:['wikimedia-commons','official-film-publicity'].includes(s.background.provenance?.provider??'')?'source-photograph':'provider-generated',sha256:digest,originalRef:s.background.generatedRef,...s.background.provenance,
+    generationMode:['wikimedia-commons','official-film-publicity'].includes(s.background.provenance?.provider??'')?'not-generated':s.background.provenance?.provider==='codex-imagegen'?'external-tool-import':s.background.provenance?'worker-api':'legacy-metadata-incomplete',
+    ...(s.background.fit?{imageFit:s.background.fit}:{}),...(s.background.photoTreatment?{photoTreatment:await measureCreamPhotoTreatment(stored.blob)}:{}),...(s.background.focalPoint?{cropFocalPoint:s.background.focalPoint}:{}),
+    ...treatment,...(post.compositionPreset?{v1AssetReused:fridgeV1Images.some(asset=>asset.sha256===digest)&&s.background.provenance?.provider==='codex-imagegen'}:{})};
   }
   if(s.background){
    const response=await fetch(backgroundAssetUrl(s.background));if(!response.ok)throw Error('Нет библиотечного фона');
@@ -650,8 +657,8 @@ export async function requestEditorialBackground(post:EditorialPost,index:number
   if(result.source!=='openai'||result.status!=='READY')return blocked(result.warning||'BLOCKED: генерация не выполнена. Доступен собственный архив.');
   if(typeof result.pngBase64!=='string'||result.pngBase64.length>20*1024*1024)throw Error('Invalid generated image');
   const bytes=Uint8Array.from(atob(result.pngBase64),c=>c.charCodeAt(0));
-  const id='bg-'+crypto.randomUUID();
-  const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');
+  const id='bg-'+personaRandomUUID();
+  const sha256=await personaSha256(bytes);
   const background:CinematicBackground={...libraryBackground(index),generatedRef:key(post.id,id),sha256,
    provenance:{provider:'openai',model:result.model,prompt:result.prompt,createdAt:result.createdAt}};
   if(!validCinematicBackground(background))throw Error('Invalid image provenance');
@@ -668,7 +675,7 @@ async function readCinematicBackground(background:CinematicBackground):Promise<B
  if(background.generatedRef){
   const stored=await readEditorialImageByRef(background.generatedRef);
   if(!stored)throw Error('Созданный фон не найден в локальном архиве');
-  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await stored.blob.arrayBuffer()))).map(v=>v.toString(16).padStart(2,'0')).join('');
+  const hash=await personaSha256(await stored.blob.arrayBuffer());
   if(hash!==background.sha256)throw Error('Созданный фон изменился; экспорт остановлен');
   return stored.blob;
  }

@@ -1,3 +1,4 @@
+import {personaSha256} from './personaBrowserIntegrity';
 /**
  * Lossless Persona backup v2: uncompressed ZIP with a legacy Life OS snapshot,
  * all editorial projects, Stories, and original IndexedDB JPEG/PNG bytes.
@@ -91,10 +92,7 @@ function parseManifest(bytes:Uint8Array):BackupManifest{
  return x;
 }
 async function digest(bytes:Uint8Array):Promise<string>{
- if(!crypto?.subtle)fail('Для проверяемого архива требуется защищённый браузер (WebCrypto)');
- const copy=new Uint8Array(bytes);
- const sha=await crypto.subtle.digest('SHA-256',copy);
- return [...new Uint8Array(sha)].map(x=>x.toString(16).padStart(2,'0')).join('');
+ return personaSha256(bytes);
 }
 /** Deterministic bounded ZIP32 reader: only STORE, no encrypted or deflated entries.
  * Verifies all local and central headers and CRCs before importing anything.

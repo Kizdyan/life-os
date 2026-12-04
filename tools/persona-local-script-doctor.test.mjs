@@ -308,3 +308,10 @@ test('bad JSON from local creative model fails rather than approving or writing 
  const corrupted=async(url,opts)=>{seen++;if(seen===3)return {ok:true,json:async()=>({message:{content:'not-json'}})};return fetchImpl(url,opts)};
  await assert.rejects(runLocalScriptDoctor(task,{fetchImpl:corrupted}),/невалидный JSON/);
 });
+
+test('default Script Doctor transport respects the same occupied inference slot',async()=>{
+ const {createServer}=await import('node:http'),{withLocalInferenceSlot}=await import('./persona-reference-intelligence.mjs');const dir=await mkdtemp(join(tmpdir(),'doctor-slot-')),old=process.env.PERSONA_LOCAL_INFERENCE_LOCK;let posts=0;
+ const server=createServer((request,response)=>{if(request.method==='POST')posts++;response.writeHead(request.method==='POST'?503:200,{'Content-Type':'application/json'});response.end(JSON.stringify({models:[{name:'qwen2.5-coder:7b'}]}))});await new Promise(r=>server.listen(0,'127.0.0.1',r));process.env.PERSONA_LOCAL_INFERENCE_LOCK=join(dir,'inference.lock');
+ try{await withLocalInferenceSlot(async()=>{await assert.rejects(runLocalScriptDoctor(task,{endpoint:'http://127.0.0.1:'+server.address().port}),error=>error.code==='LOCAL_INFERENCE_BUSY');assert.equal(posts,0)})}
+ finally{if(old===undefined)delete process.env.PERSONA_LOCAL_INFERENCE_LOCK;else process.env.PERSONA_LOCAL_INFERENCE_LOCK=old;server.closeAllConnections();await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true})}
+});

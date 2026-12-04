@@ -24,6 +24,7 @@ try{
  const page=await context.newPage(),errors=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.goto(origin+'/#persona',{waitUntil:'domcontentloaded'});
+ await page.getByText('Дополнительные инструменты · референсы и быстрый монтаж',{exact:true}).click();
  const lab=page.getByTestId('persona-reference-lab');
  await lab.waitFor({timeout:25000});
  assert.equal(await lab.locator('.personaReferenceSources').evaluate(x=>x.open),false);
@@ -110,6 +111,7 @@ try{
  assert.equal(model.research.trials[0].variants.length,5);
  assert.equal(model.research.capture.codec,'prores');
  assert.ok(model.editor.posts.some(x=>x.origin==='researched-topic'));
+ await restored.getByText('Дополнительные инструменты · референсы и быстрый монтаж',{exact:true}).click();
  await restored.getByTestId('persona-reference-lab').waitFor();
  await restored.screenshot({path:join(artifacts,'five-lessons-restored-mobile.png'),
   fullPage:true,animations:'disabled'});

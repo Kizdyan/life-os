@@ -56,7 +56,7 @@ test('Worker queue is opt-in, requires existing local token, and rejects arbitra
  assert.equal((await request(off,'/production-queue/tick',{})).status,400);
 });
 
-test('actual unavailable local processor retries only twice across Worker restart and retains source',async t=>{
+test('actual unavailable local processor retries only twice across Worker restart and retains source',{timeout:60000},async t=>{
  const root=await mkdtemp(join(tmpdir(),'persona-queue-retry-'));t.after(()=>rm(root,{recursive:true,force:true}));
  const job=await ProductionJob.create(join(root,'production-retry'));
  const source=join(job.directory,'input','photo.png');await writeFile(source,Buffer.alloc(2048,1));
@@ -65,8 +65,14 @@ test('actual unavailable local processor retries only twice across Worker restar
  let worker=await start(root,{ffmpegDir:join(root,'missing-local-processor')});
  try{
   // Startup tick performs the first real unavailable-executable attempt.
-  for(let wait=0;wait<300&&['running','pending'].includes((await job.read()).productionSchedule.stages[0].status);wait++)await new Promise(done=>setTimeout(done,10));
+  // The stage budget bounds the child, not slow Windows/USB filesystem setup.
+  // Wait for its persisted result within a wall-clock bound, not 3s of sleeps.
+  const deadline=Date.now()+20000;
+  while(['running','pending'].includes((await job.read()).productionSchedule.stages[0].status)&&Date.now()<deadline)
+   await new Promise(done=>setTimeout(done,25));
   assert.equal((await job.read()).productionSchedule.stages[0].status,'retry_wait');
+  // The stage receipt can precede the queue owner's final lock release.
+  await waitIdle(worker);
   await close(worker);worker=await start(root,{ffmpegDir:join(root,'missing-local-processor')});
   await waitIdle(worker);
   assert.equal((await job.read()).productionSchedule.stages[0].attempts,1);
@@ -102,10 +108,13 @@ test('actual 901-second input is blocked before rendering; selected originals ar
  const made=spawnSync(binary,['-v','error','-nostdin','-f','lavfi','-i','color=red:s=16x16:r=1:d=901','-c:v','libx264','-pix_fmt','yuv420p',path],{encoding:'utf8',windowsHide:true,timeout:15000});assert.equal(made.status,0,made.stderr);
  const sha256=await digest(path);await job.scheduleProduction(schedule('reel','2026-12-01',[{name:'long.mp4',sha256,bytes:(await stat(path)).size}]));
  const worker=await start(root);try{
-  for(let count=0;count<100&&(await job.read()).productionSchedule.stages[0].status!=='blocked';count++)await new Promise(done=>setTimeout(done,10));
+  const deadline=Date.now()+20000;
+  while((await job.read()).productionSchedule.stages[0].status!=='blocked'&&Date.now()<deadline)await new Promise(done=>setTimeout(done,25));
   const state=await job.read();assert.equal(state.productionSchedule.stages[0].status,'blocked');assert.match(state.productionSchedule.stages[0].error,/900/);
   assert.equal(state.status,'PREPARING');assert.equal(await digest(path),sha256);
- }finally{await close(worker)}
+ // The blocked receipt precedes the queue owner's lock/summary writes. Closing
+ // only HTTP here leaves a live writer racing this fixture's directory cleanup.
+ }finally{await waitIdle(worker);await close(worker)}
 });
 
 test('Quick Render restart leaves scheduled job recovery to ProductionJob and retains legacy failure behavior',async t=>{

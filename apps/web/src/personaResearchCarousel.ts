@@ -1,4 +1,4 @@
-import {createResearchedEditorialPost,validatePost,type EditorialPost,type EditorialResearch} from './personaEditorialModel';
+import {applyCreamEditorial,createResearchedEditorialPost,validatePost,type EditorialPost,type EditorialResearch} from './personaEditorialModel';
 
 /** A research packet is externally supplied evidence, NEVER proof that its claims are true. */
 export type ResearchPacket={
@@ -35,7 +35,7 @@ export const RESEARCH_PROMPT=`Исследуй 5–8 проверяемых, н�
 }
 Нужно ровно 5–8 слайдов; у каждого фактического слайда минимум одна прямая ссылка, у чисто авторского вывода interpretation:true. Слайды должны образовывать причинно-следственную историю: интрига → новые открытия → неожиданная деталь → содержательный финал. Для художественного слайда можно разделить поле text пустой строкой на заголовок, основной абзац и короткий курсивный акцент (не более 3 блоков); после такой разбивки весь текст всё равно до 260 символов. Не добавляй нумерацию, имя автора, шаблонные советы или фразы про Persona. Не называй мнение доказанным фактом. Реальные URL нужны, но их фактическое содержание автор ещё проверит вручную.
 Редакционный стандарт после первой публикации: читатель не обязан знать произведение, сюжет или участников. Уже на первом слайде назови тип произведения (например, фильм) и его название; хук — конкретное удивление, допустимы многоточие и вопрос, но не обязательны и не должны искажать факт. При первом появлении фамилии или персонажа назови профессию/роль и связь с историей. В подписи контекст тоже должен быть понятен независимо от слайдов. Каждый слайд отвечает на вопрос, оставшийся от предыдущего, и приближает к выводу: загадка → контекст → факт → механизм → поворот → профессиональная позиция. Расшифруй непонятные термины и причинно-следственные связи; не используй обороты вроде «привычный жанр» без объяснения. Финал раскрывает, чему учит история актёра, композитора или режиссёра, без выдуманных личных заслуг автора. Планируй headline, body и короткий акцент как разные смысловые уровни; выделяй только ключевое, обеспечь читаемость и место для текста, предлагай уместный цветовой акцент в visualDirection. Сохраняй точные ссылки в sources, не вставляй технический список источников и URL в публичную подпись; при необходимости оставь естественную атрибуцию имени или произведения.
-Обязательный визуальный стандарт профиля: Old Money Editorial, не стиль конкретного фильма. Слоновая кость, тёмный шоколад, сдержанные иллюстрации или тонально согласованные фотографии, классическая типографика. Избегай однотонных слайдов по умолчанию, не добавляй имя или подпись автора ни на один слайд. Точные оттенки и гарнитуры являются кандидатами до авторской проверки макетов.`;
+Обязательный визуальный стандарт новых материалов: утверждённый Cream Editorial, не стиль конкретного фильма. Кремовое поле, тёмный шоколад, Literata и Golos Text, осмысленные фотографии или иллюстрации. Сохраняй разнообразие композиций; не добавляй имя или подпись автора ни на один слайд. Требование к изображению не является готовым изображением. Конкретные макеты требуют авторского просмотра.`;
 
 function object(input:unknown):Record<string,unknown>{
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Нужен JSON-объект исследования');
@@ -55,7 +55,7 @@ function validSourceUrl(raw:string):boolean{
  }catch{return false}
 }
 /** Strictly parse research. No model/network call and no fabricated sources. */
-export function parseResearchPacket(json:string):ResearchPacket{
+export function parseResearchPacket(json:string,{allowEmptyCaption=false}={}):ResearchPacket{
  if(json.length>32000)throw Error('Исследование слишком большое (максимум 32 КБ)');
  let parsed:unknown;
  try{parsed=JSON.parse(json)}catch{throw Error('Неверный JSON исследования')}
@@ -85,11 +85,11 @@ export function parseResearchPacket(json:string):ResearchPacket{
   return {text,visualDirection,interpretation,sources:checked};
  });
  return {title:field(p.title,160,'Тема'),angle:field(p.angle,500,'Редакционная задача'),
-  caption:field(p.caption,4500,'Подпись'),slides};
+  caption:allowEmptyCaption&&p.caption===''?'':field(p.caption,4500,'Подпись'),slides};
 }
 /** Creates an UNAPPROVED editorial project inside the pre-existing approval flow. */
-export function importResearchCarousel(id:string,json:string,now?:string,receipt?:NonNullable<EditorialResearch['discovery']>):EditorialPost{
- const packet=parseResearchPacket(json);
+export function importResearchCarousel(id:string,json:string,now?:string,receipt?:NonNullable<EditorialResearch['discovery']>,options?:{allowEmptyCaption?:boolean}):EditorialPost{
+ const packet=parseResearchPacket(json,options);
  const seed=createResearchedEditorialPost(id,packet.title,packet.angle,
   {caption:packet.caption,slides:packet.slides.map(s=>({title:s.text,body:''}))},now);
  const research:EditorialResearch={
@@ -105,4 +105,8 @@ export function importResearchCarousel(id:string,json:string,now?:string,receipt
    photoDirection:packet.slides[i].visualDirection??''}))};
  validatePost(post);
  return post;
+}
+/** Current production entry point; archive constructors retain their original style. */
+export function importFreshResearchCarousel(id:string,json:string,now?:string,receipt?:NonNullable<EditorialResearch['discovery']>,options?:{allowEmptyCaption?:boolean}){
+ return applyCreamEditorial(importResearchCarousel(id,json,now,receipt,options),now);
 }
