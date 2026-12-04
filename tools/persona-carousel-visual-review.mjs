@@ -54,15 +54,16 @@ export function evaluateVisualCorrections(plan,before,after,opinions){
  return {version:1,status:issues.some(i=>i.severity==='major'&&i.status!=='RESOLVED')?'NEEDS_REVISION':'AWAITING_AUTHOR',issues,approved:false,published:false};
 }
 export function verifyCreativeMemoryApplication(memory,draft,article,rendered,opinions){
+ const completeReview=Array.isArray(draft?.slides)&&draft.slides.length>0&&opinions.length===draft.slides.length;
  const records=(memory?.entries??[]).map(r=>{
   let status='AUTHOR_REVIEW_REQUIRED',evidence='Editorial intent needs author review';
   if(/Боке|Bokeh|долю материалов/iu.test(r.body)){status='NOT_APPLICABLE';evidence='Existing carousel correction; no video filter or new calendar selection'}
   else if(/подпись/iu.test(r.body)){status=article&&article.problems.length===0?'VERIFIED':'UNVERIFIED';evidence='Source-bound article/entity check; '+String(draft.caption?.length??0)+' characters'}
-  else if(/Cream Editorial/iu.test(r.body)){status=rendered?.compositionPreset==='cream-editorial-v1'&&opinions.every(o=>o.scores.brandCoherence>=3&&!o.issues.some(i=>i.dimension==='brandCoherence'&&i.severity==='major'))?'VERIFIED':'NEEDS_REVISION';evidence='Actual exported composition preset and post-render opinions'}
-  else if(/изображения|фотографии/iu.test(r.body)){status=opinions.every(o=>o.scores.imageRelevance>=3&&!o.issues.some(i=>i.dimension==='imageRelevance'&&i.severity==='major'))?'VERIFIED':'NEEDS_REVISION';evidence='Post-render image relevance; official provenance separately retained'}
+  else if(/Cream Editorial/iu.test(r.body)){status=completeReview&&rendered?.compositionPreset==='cream-editorial-v1'&&opinions.every(o=>o.scores.brandCoherence>=3&&!o.issues.some(i=>i.dimension==='brandCoherence'&&i.severity==='major'))?'VERIFIED':'NEEDS_REVISION';evidence='Actual exported composition preset and complete per-slide post-render opinions'}
+  else if(/изображения|фотографии/iu.test(r.body)){status=completeReview&&opinions.every(o=>o.scores.imageRelevance>=3&&!o.issues.some(i=>i.dimension==='imageRelevance'&&i.severity==='major'))?'VERIFIED':'NEEDS_REVISION';evidence='Complete per-slide post-render image relevance; official provenance separately retained'}
   return {id:r.id,source:r.source,status,evidence};
  });
- return {memorySha256:memory?.sha256,records,approved:false,published:false};
+ return {status:records.length?'APPLICATION_RECORDED':'MEMORY_MISSING',memorySha256:memory?.sha256,records,approved:false,published:false};
 }
 export function assertImageOnlyCorrection(report,parent,opinions){
  if(!imageOnlyCorrectionIndices(opinions))return;

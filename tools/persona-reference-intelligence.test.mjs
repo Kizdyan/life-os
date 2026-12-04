@@ -8,6 +8,11 @@ import {indexReferences,retrieveReferenceFrames,validateFrameFeatures,describeRe
 import {FOLDERS} from './persona-yandex-library.mjs';
 const feature={dimension:'typography',status:'observed',observation:'Классическая типографика',application:'Крупный заголовок'};
 const opinion={features:[feature],tags:['типографика','заголовок']};
+test('carousel writer prompt uses the shared article limit instead of the obsolete short caption limit',async()=>{
+ const source=await readFile(new URL('./persona-reference-intelligence.mjs',import.meta.url),'utf8');
+ assert.doesNotMatch(source,/caption до 700 знаков/u);
+ assert.ok(source.includes('${CAPTION_MAX}'));
+});
 test('topic selection accepts a bounded schema/token budget without loading another provider',async()=>{
  let seen;const server=createServer((req,res)=>{if(req.method==='GET'){res.end(JSON.stringify(req.url==='/api/ps'?{models:[]}:{models:[{name:'test-local',size:1024}]}));return}let b='';req.on('data',x=>b+=x);req.on('end',()=>{seen=JSON.parse(b);res.end(JSON.stringify({message:{content:JSON.stringify({summary:'Choice',findings:[],nextActions:[],draft:{topics:[]}})}}))})});await new Promise(r=>server.listen(0,'127.0.0.1',r));
  try{await generateLocalDraft(JSON.stringify({task:'Choose from supplied sources'}),'test-local',{target:'topics',endpoint:'http://127.0.0.1:'+server.address().port,timeoutMs:1000,maxOutputTokens:512,responseSchema:{type:'object'}});assert.equal(seen.options.num_predict,512);assert.deepEqual(seen.format,{type:'object'})}finally{server.closeAllConnections();await new Promise(r=>server.close(r))}

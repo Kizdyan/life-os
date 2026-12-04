@@ -1,6 +1,18 @@
 import type {EditorialSlide} from './personaEditorialModel';
 import {wrapEditorialText} from './personaEditorialTypography';
-export const CREAM_EDITORIAL_VERSION='cream-editorial-render-v4-photo-treatment';
+export const CREAM_EDITORIAL_VERSION='cream-editorial-render-v5-measured-photo-treatment';
+/** Bounded source measurement, not a reconstruction of CapCut Bokeh or an artistic approval. */
+export function creamPhotoTreatmentFromPixels(pixels:Uint8ClampedArray){
+ if(!pixels.length||pixels.length%4)throw Error('Missing photographic measurement');
+ let saturationSum=0,count=0,minLuma=1,maxLuma=0;
+ for(let i=0;i<pixels.length;i+=4){if(pixels[i+3]<128)continue;const r=pixels[i]/255,g=pixels[i+1]/255,b=pixels[i+2]/255,max=Math.max(r,g,b),min=Math.min(r,g,b),luma=.2126*r+.7152*g+.0722*b;if(max>.05){saturationSum+=(max-min)/max;count++}minLuma=Math.min(minLuma,luma);maxLuma=Math.max(maxLuma,luma)}
+ const meanSaturation=count?saturationSum/count:0,lumaRange=maxLuma-minLuma;
+ const saturation=Number(Math.max(.55,Math.min(1,.32/Math.max(.32,meanSaturation))).toFixed(3)),contrast=lumaRange>.72?.96:1;
+ return {id:'cream-muted-v1',recipeVersion:2,saturation,contrast,filter:`saturate(${saturation}) contrast(${contrast})`,measured:{meanSaturation,lumaRange},sourceBytesUnchanged:true};
+}
+export async function measureCreamPhotoTreatment(blob:Blob){
+ const image=await createImageBitmap(blob);try{const sample=document.createElement('canvas');sample.width=64;sample.height=64;const c=sample.getContext('2d',{willReadFrequently:true});if(!c)throw Error('Canvas measurement unavailable');c.drawImage(image,0,0,64,64);return creamPhotoTreatmentFromPixels(c.getImageData(0,0,64,64).data)}finally{image.close()}
+}
 /** Source-space crop, retaining the asset's recorded subject instead of its empty text area. */
 export function creamPhotoCrop(width:number,height:number,targetWidth:number,targetHeight:number,focus={x:.5,y:.5}){
  if([width,height,targetWidth,targetHeight].some(n=>!Number.isFinite(n)||n<=0)||[focus.x,focus.y].some(n=>!Number.isFinite(n)||n<0||n>1))throw Error('Invalid photographic crop');
@@ -45,7 +57,8 @@ export async function renderCreamEditorial(slide:EditorialSlide,index:number,blo
  draw(headline,76,titleY);
  // Approved examples use inset photographic windows, not full-bleed bands.
  const imageX=index===0?40:64,imageW=1080-imageX*2,image=await createImageBitmap(blob);
- c.save();if(slide.background?.photoTreatment==='cream-muted-v1')c.filter='saturate(0.6) sepia(0.12) contrast(0.96)';
+ const treatment=slide.background?.photoTreatment==='cream-muted-v1'?await measureCreamPhotoTreatment(blob):undefined;
+ c.save();if(treatment)c.filter=treatment.filter;
  try{if(slide.background?.fit==='contain'){
   // Publicity posters retain their whole composition and credits inside the same paper window.
   const scale=Math.min(imageW/image.width,imageH/image.height),width=image.width*scale,height=image.height*scale;

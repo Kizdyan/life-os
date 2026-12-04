@@ -1,5 +1,13 @@
 import {it,expect} from 'vitest';
 import {creamPhotoCrop,creamEditorialRubric} from './personaCreamEditorialRenderer';
+it('measures each photograph before muting it and records the actual recipe without adding warmth',async()=>{
+ const {creamPhotoTreatmentFromPixels}=await import('./personaCreamEditorialRenderer');
+ const muted=creamPhotoTreatmentFromPixels(new Uint8ClampedArray([80,75,70,255,170,165,160,255]));
+ const vivid=creamPhotoTreatmentFromPixels(new Uint8ClampedArray([250,25,10,255,10,245,30,255]));
+ expect(muted.saturation).toBe(1);expect(vivid.saturation).toBeLessThan(1);
+ expect(muted.filter).not.toContain('sepia');expect(vivid.measured.meanSaturation).toBeGreaterThan(muted.measured.meanSaturation);
+ expect(()=>creamPhotoTreatmentFromPixels(new Uint8ClampedArray())).toThrow();
+});
 it('keeps the catalogued coin inside a landscape photographic window without stretching',()=>{
  const center=creamPhotoCrop(1122,1402,952,600),focused=creamPhotoCrop(1122,1402,952,600,{x:.8,y:.8});
  expect(center.y+center.height).toBeLessThan(1200);

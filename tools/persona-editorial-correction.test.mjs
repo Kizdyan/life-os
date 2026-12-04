@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planVisualCorrections,evaluateVisualCorrections} from './persona-carousel-visual-review.mjs';
+import {planVisualCorrections,evaluateVisualCorrections,verifyCreativeMemoryApplication} from './persona-carousel-visual-review.mjs';
 import {CAPTION_MAX,validateArticleConsistency} from './persona-reference-intelligence.mjs';
 import {loadProductionCreativeMemory,generateAutonomousLocalCarousel,reviewLocalCarouselSources} from './persona-carousel-research.mjs';
 import {createHash} from 'node:crypto';
@@ -57,4 +57,11 @@ test('article correction requires an actual article field in the constrained res
  await assert.rejects(reviewLocalCarouselSources({draft:{caption:'Old.',slides:[]}},{input:{captionArticleRequired:true},sources:[{content:'Tricia Cooke',url:'https://theasc.com/articles/fixture'}]},{model:'local',generate:async(p,m,o)=>{
   const d=o.responseSchema.properties.draft;assert.ok(d.required.includes('caption'));assert.equal(d.properties.caption.minLength,1200);assert.equal(d.properties.caption.maxLength,CAPTION_MAX);assert.deepEqual(d.properties.status.enum,['REVISION_PROPOSED']);assert.ok(!d.properties.patches.items.anyOf.some(c=>c.properties.path.const==='caption'));throw Error('ARTICLE_SCHEMA_VERIFIED');
  }}),/ARTICLE_SCHEMA_VERIFIED/);
+});
+
+test('missing memory or missing per-slide reviews cannot verify creative rules',()=>{
+ assert.equal(verifyCreativeMemoryApplication(null,{slides:[{}]},null,null,[]).status,'MEMORY_MISSING');
+ const memory={entries:[{id:'cream',body:'Cream Editorial',source:'author'},{id:'photo',body:'Релевантные фотографии',source:'author'}]};
+ const result=verifyCreativeMemoryApplication(memory,{slides:[{}]},null,{compositionPreset:'cream-editorial-v1'},[]);
+ assert.ok(result.records.every(r=>r.status==='NEEDS_REVISION'));
 });

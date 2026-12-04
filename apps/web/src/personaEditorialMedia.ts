@@ -18,7 +18,7 @@ import {inspectEditorialRenderedSlides} from './personaCarouselRenderQuality';
 import {reviewRenderedBlob,summarizeVisualPackage,type VisualOpinion} from './personaCarouselVisualReview';
 import {isLocalBrandTrialSlide} from './personaJawsBrandTrial';
 import {renderLocalBrandTrial} from './personaBrandTrialRenderer';
-import {renderCreamEditorial,creamEditorialRubric} from './personaCreamEditorialRenderer';
+import {renderCreamEditorial,creamEditorialRubric,measureCreamPhotoTreatment} from './personaCreamEditorialRenderer';
 import {photoDeliveryManifest} from './personaDeliveryPolicy';
 import {musicBriefRequest} from './personaMusicBrief';
 import {saveReviewArchive} from './personaReviewArchive';
@@ -538,7 +538,7 @@ export async function editorialImageProvenance(post:EditorialPost){
    const digest=await sha(stored.blob);if(digest!==s.background.sha256)throw Error('SHA-256 фона изменился');
    return {slideId:s.id,source:['wikimedia-commons','official-film-publicity'].includes(s.background.provenance?.provider??'')?'source-photograph':'provider-generated',sha256:digest,originalRef:s.background.generatedRef,...s.background.provenance,
     generationMode:['wikimedia-commons','official-film-publicity'].includes(s.background.provenance?.provider??'')?'not-generated':s.background.provenance?.provider==='codex-imagegen'?'external-tool-import':s.background.provenance?'worker-api':'legacy-metadata-incomplete',
-    ...(s.background.fit?{imageFit:s.background.fit}:{}),...(s.background.photoTreatment?{photoTreatment:{id:s.background.photoTreatment,filter:'saturate(0.6) sepia(0.12) contrast(0.96)',sourceBytesUnchanged:true}}:{}),...(s.background.focalPoint?{cropFocalPoint:s.background.focalPoint}:{}),
+    ...(s.background.fit?{imageFit:s.background.fit}:{}),...(s.background.photoTreatment?{photoTreatment:await measureCreamPhotoTreatment(stored.blob)}:{}),...(s.background.focalPoint?{cropFocalPoint:s.background.focalPoint}:{}),
     ...treatment,...(post.compositionPreset?{v1AssetReused:fridgeV1Images.some(asset=>asset.sha256===digest)&&s.background.provenance?.provider==='codex-imagegen'}:{})};
   }
   if(s.background){
