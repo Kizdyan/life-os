@@ -16,6 +16,13 @@ import {lockProductionSchedule} from './persona_orchestrator.mjs';
 
 /** Night mode is an adapter over the SAME board, dispatcher, journal and executor.
  * It cannot grant creative approvals, publish, install tools or execute arbitrary commands. */
+export function summarizeMaterials(results){
+ if(results.some(r=>['NEEDS_REVISION','VISUAL_REVISION_REQUIRED'].includes(r.materialStatus)))return 'NEEDS_REVISION';
+ if(results.some(r=>r.status?.startsWith('BLOCKED')||r.status==='FAIL'||r.materialStatus==='BLOCKED'))return 'BLOCKED';
+ const materials=results.filter(r=>r.materialStatus);
+ if(!materials.length)return 'NOT_APPLICABLE';
+ return materials.every(r=>r.status==='PASS'&&r.hasExport===true&&['AUTHOR_REVIEW_REQUIRED','AWAITING_AUTHOR'].includes(r.materialStatus))?'AWAITING_AUTHOR':'UNCONFIRMED';
+}
 export function nightResourceGuard(sample){
  const reasons=[];
  for(const [key,min,reason] of [['availableRamBytes',4*1024**3,'RAM_LOW'],['systemDiskFreeBytes',1024**3,'SYSTEM_DISK_LOW'],['workingDiskFreeBytes',10*1024**3,'WORKING_DISK_LOW']])
@@ -83,13 +90,13 @@ export async function runNightBatch({input,output,maxTasks=50,maxDurationMs=12*3
     state.results.push({id:task.id,status:'BLOCKED_CAPABILITY',revision:r.revision});await snapshot();continue;
    }
    const attempts=(board.history??[]).filter(h=>h.taskId===task.id&&h.to==='RUNNING').length;
-   if(attempts>=2&&!resumeFrom){await updateBoard({input:boardPath,id:task.id,to:'BLOCKED',expectedRevision:revision,note:'Two-attempt ceiling reached; explicit inspection required'});continue}
+   if(attempts>=2&&!resumeFrom){await updateBoard({input:boardPath,id:task.id,to:'BLOCKED',expectedRevision:revision,note:'Two-attempt ceiling reached; explicit inspection required'});state.results.push({id:task.id,status:'BLOCKED',reason:'ATTEMPT_LIMIT'});await snapshot();continue}
    if(task.status==='QUEUED')revision=(await updateBoard({input:boardPath,id:task.id,to:'READY',expectedRevision:revision})).revision;
    const taskOutput=join(out,runId+'-'+task.id);state.active={taskId:task.id,directory:taskOutput};await snapshot();
    const result=await executeLocalTest({input:boardPath,id:task.id,output:taskOutput,expectedRevision:revision,correctionOnly,...(correctionOnly?{resumeCheckpoint:resumeFrom}:{}),timeoutMs:Math.min(task.execution?.type==='local-draft'?3600000:task.execution?.type==='reference-index'?1800000:task.execution?.type==='hermes-checked'?900000:120000,Math.max(1000,maxDurationMs-(Date.now()-start)))});
-   state.executed++;state.results.push({id:task.id,status:result.status,materialStatus:result.visualStatus??result.contentStatus??null});await snapshot();
+   state.executed++;state.results.push({id:task.id,status:result.status,materialStatus:result.materialStatus??result.visualStatus??result.contentStatus??null,hasExport:Boolean(result.productionExport&&result.visualStatus==='AUTHOR_REVIEW_REQUIRED')});await snapshot();
   }
-  if(state.status==='RUNNING')state.status='FINISHED';state.computationStatus='COMPLETED';state.materialStatus=state.results.some(r=>r.materialStatus==='NEEDS_REVISION'||r.materialStatus==='VISUAL_REVISION_REQUIRED')?'NEEDS_REVISION':state.results.some(r=>r.materialStatus)?'AWAITING_AUTHOR':'NOT_APPLICABLE';state.authorApproval='PENDING';state.elapsedMs=Date.now()-start;await snapshot();
+  if(state.status==='RUNNING')state.status='FINISHED';state.computationStatus='COMPLETED';state.materialStatus=summarizeMaterials(state.results);state.authorApproval='PENDING';state.elapsedMs=Date.now()-start;await snapshot();
   await writeFile(join(out,'morning-'+runId+'.md'),'# Local night run\n\n'+state.status+'\n\n'+state.results.map(r=>'- '+r.id+': '+r.status).join('\n')+'\n\nTechnical execution only. No author approval or publication.\n',{flag:'wx'});
   return state;
  }catch(error){

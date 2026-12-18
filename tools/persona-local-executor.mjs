@@ -120,6 +120,13 @@ export async function finishAutonomousCarouselExport({directory,publicationDate,
   if(!remarks.length)throw Error('Visual revision has no actionable evidence');
   const source=active,raw=await readFile(join(source,'draft.json'),'utf8'),feedbackFile=join(resultDirectory,'action-bound-feedback.json');parentDraft=JSON.parse(raw).value.draft;const renderedBefore=JSON.parse(await readFile(join(source,'export/draft.json'),'utf8').catch(error=>{if(error.code!=='ENOENT')throw error;return '{"slides":[]}'}));parentDraft.slides=parentDraft.slides.map((s,i)=>({...s,renderAdjustments:{...s.renderAdjustments,fit:renderedBefore.slides[i]?.background?.fit??'cover',photoTreatment:renderedBefore.slides[i]?.background?.photoTreatment}}));
   await writeFile(feedbackFile,JSON.stringify({producerSha256:createHash('sha256').update(raw).digest('hex'),publicationDate,scope:'production-correction',plan,...(env.PERSONA_AUTHOR_WORK_TITLE?{authorWorkTitle:env.PERSONA_AUTHOR_WORK_TITLE}:{}),remarks:plan.issues.map(i=>'Слайд '+(i.index+1)+': '+i.observation+' '+i.change)},null,2),{flag:'wx'});
+  // Legacy writer can only change copy, asset, fit or photo treatment.
+  // Keep the real export and the actionable plan for a layout-capable editor.
+  const requiresDesign=plan.issues.some(i=>i.severity==='major'&&['layout','typography'].includes(i.action));
+  if(requiresDesign){
+   final.designRevision={reason:'DESIGN_EDITOR_REQUIRED',feedbackFile};
+   break;
+  }
   active=join(dirname(directory),randomUUID()+'-CAROUSEL-CORRECTION');await mkdir(active);
   const report=await produce({publicationDate,env:{...env,PERSONA_PRODUCTION_WRITER_CHECKPOINT_DIR:source,PERSONA_EDITORIAL_FEEDBACK_FILE:feedbackFile},onEvidence:async(name,value)=>writeFile(join(active,name+'.json'),JSON.stringify(value,null,2),{flag:'wx'})});
   if(report.readiness?.content==='BLOCKED')throw Error('Editorial correction remains content-blocked; checkpoint retained');
